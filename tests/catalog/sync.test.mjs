@@ -25,6 +25,14 @@ const B = raw(2, 'Beta');
 const C = raw(3, 'Gamma', 'tv');
 const D = raw(4, 'Delta');
 
+const GS_SERIES_1 = `<urlset>
+  <url><loc>https://guardaseriex.fun/serie-tv/1396-breaking-bad-streaming</loc><lastmod>2026-12-05</lastmod></url>
+  <url><loc>https://guardaseriex.fun/serie-tv/82596-emily-in-paris-streaming</loc><lastmod>2026-12-06</lastmod></url>
+</urlset>`;
+const GS_SERIES_2 = `<urlset>
+  <url><loc>https://guardaseriex.fun/serie-tv/250670-maxton-hall-streaming</loc><lastmod>2026-11-30</lastmod></url>
+</urlset>`;
+let gsExtra = '';
 let revision = 'rev-1';
 let createdPages = [[C, B], [A]];
 let fullPages = [[A, B], [C]];
@@ -46,6 +54,19 @@ const server = http.createServer((req, res) => {
     return;
   }
   const url = new URL(req.url, 'http://127.0.0.1');
+  const base = `http://${req.headers.host}`;
+  if (url.pathname === '/sitemap.xml') {
+    res.writeHead(200, { 'content-type': 'application/xml' });
+    res.end(`<sitemapindex>
+      <sitemap><loc>${base}/sitemap/pages.xml</loc></sitemap>
+      <sitemap><loc>${base}/sitemap/serie-1.xml</loc></sitemap>
+      <sitemap><loc>${base}/sitemap/serie-2.xml</loc></sitemap>
+      <sitemap><loc>${base}/sitemap/stagioni-1.xml</loc></sitemap>
+    </sitemapindex>`);
+    return;
+  }
+  if (url.pathname === '/sitemap/serie-1.xml') return res.writeHead(200).end(GS_SERIES_1);
+  if (url.pathname === '/sitemap/serie-2.xml') return res.writeHead(200).end(GS_SERIES_2 + gsExtra);
   if (url.pathname !== '/api/catalog' || url.searchParams.get('mode') !== 'archive') {
     res.writeHead(404).end();
     return;
@@ -88,6 +109,7 @@ let dir;
 beforeEach(() => {
   requests = 0;
   statusOverride = 0;
+  gsExtra = '';
   revision = 'rev-1';
   createdPages = [[C, B], [A]];
   fullPages = [[A, B], [C]];
@@ -101,7 +123,16 @@ after(() => {
 const quiet = () => {};
 const YEARS = ['2024', '2023', '2022', '2021'];
 const run = (options = {}) =>
-  runSync({ baseUrl, intervalMs: 0, outDir: dir, log: quiet, years: YEARS, ...options });
+  runSync({
+    baseUrl,
+    guardaserieBaseUrl: baseUrl,
+    intervalMs: 0,
+    outDir: dir,
+    log: quiet,
+    years: YEARS,
+    minGsSeries: 1,
+    ...options,
+  });
 
 test('compactEntry tiene solo i campi utili e normalizza i tipi', () => {
   assert.deepEqual(compactEntry(raw(3, 'Gamma', 'tv')), {
@@ -144,12 +175,16 @@ test('crawl completo senza catalogo precedente', async () => {
   const result = await run({ full: true });
   assert.equal(result.changed, true);
   assert.equal(result.mode, 'full');
-  assert.equal(result.entries, 3);
-  assert.equal(result.requests, 9, 'pagina 1 created_at per la revisione + 4 bucket per tipo');
+  assert.equal(result.scEntries, 3);
+  assert.equal(result.gsEntries, 3);
+  assert.equal(result.entries, 6);
+  assert.equal(result.requests, 12, '9 SC (revisione + 4 bucket x2 tipi) + 3 GS (indice + 2 sitemap)');
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'catalogs.json'), 'utf8'));
   assert.equal(file.version, 1);
   assert.equal(file.originRevision, 'rev-1');
   assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3]);
+  assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670]);
+  assert.equal(file.sites.guardaserie[0].lastMod, '2026-12-05');
 });
 
 test('revisione invariata: una sola richiesta e nessun file riscritto', async () => {
@@ -161,7 +196,7 @@ test('revisione invariata: una sola richiesta e nessun file riscritto', async ()
   const result = await run({ previousFile: filePath });
   assert.equal(result.changed, false);
   assert.equal(result.mode, 'unchanged');
-  assert.equal(requests, 1);
+  assert.equal(requests, 4, '1 controllo revisione SC + 3 sitemap GS');
   assert.equal(fs.statSync(filePath).mtimeMs, mtime);
 });
 
@@ -176,11 +211,12 @@ test('delta: nuove voci da sort=created_at unite a quelle esistenti', async () =
   const result = await run({ previousFile, outDir });
   assert.equal(result.changed, true);
   assert.equal(result.mode, 'delta');
-  assert.equal(result.requests, 2, 'pagina 1 con D nuova, pagina 2 con solo id noti');
-  assert.deepEqual(result.entries, 4);
+  assert.equal(result.requests, 5, '2 pagine SC + 3 sitemap GS');
+  assert.equal(result.entries, 7, '4 SC + 3 GS');
   const file = JSON.parse(fs.readFileSync(path.join(outDir, 'catalogs.json'), 'utf8'));
   assert.equal(file.originRevision, 'rev-2');
   assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3, 4]);
+  assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670]);
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 
@@ -193,6 +229,23 @@ test('revisione cambiata ma nessuna voce nuova: changed=false', async () => {
   const result = await run({ previousFile, outDir });
   assert.equal(result.changed, false);
   assert.equal(fs.existsSync(path.join(outDir, 'catalogs.json')), false);
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+test('solo Guardaserie cambia: StreamingCommunity invariato, file riscritto', async () => {
+  await run({ full: true });
+  const previousFile = path.join(dir, 'catalogs.json');
+  gsExtra = '<url><loc>https://guardaseriex.fun/serie-tv/999001-nuova-serie-streaming</loc><lastmod>2026-12-31</lastmod></url>';
+  requests = 0;
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hany-sync-gs-'));
+  const result = await run({ previousFile, outDir });
+  assert.equal(result.mode, 'unchanged', 'StreamingCommunity non si ricrawla');
+  assert.equal(result.changed, true);
+  assert.equal(result.requests, 4, '1 controllo revisione SC + 3 sitemap GS');
+  assert.equal(result.gsEntries, 4);
+  const file = JSON.parse(fs.readFileSync(path.join(outDir, 'catalogs.json'), 'utf8'));
+  assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3]);
+  assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670, 999001]);
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 

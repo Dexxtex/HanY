@@ -1,9 +1,9 @@
 name: Catalog
 
-# Catalogo offline di StreamingCommunity sul branch orfano `data`.
-# Giornaliero: se `originRevision` non cambia, non scende nulla; se cambia fa il
-# delta (pagine sort=created_at) e unisce alle voci esistenti. La domenica (o a
-# mano con `full`) rifà il crawl completo per allineare modifiche/rimozioni.
+# Catalogo offline (StreamingCommunity + Guardaserie) sul branch orfano `data`.
+# Giornaliero: StreamingCommunity ha delta su `originRevision` (sort=created_at);
+# Guardaserie rilegge 1 indice + 2 sitemap (id TMDB + lastmod). La domenica (o a
+# mano con `full`) rifà il crawl completo di StreamingCommunity.
 on:
   schedule:
     - cron: '37 18 * * *'

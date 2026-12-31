@@ -20,7 +20,7 @@ services:
       # --- obbligatoria ---
       TMDB_API_KEY: ${TMDB_API_KEY:-}
 
-      # --- catalogo offline (schede StreamingCommunity) ---
+      # --- catalogo offline (schede StreamingCommunity + Guardaserie) ---
       CATALOG_URL: ${CATALOG_URL:-https://raw.githubusercontent.com/Dexxtex/HanY/data/catalogs.json}
 
       # --- server ---
