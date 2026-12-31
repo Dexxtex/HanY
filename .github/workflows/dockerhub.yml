@@ -110,14 +110,14 @@ jobs:
           images: ${{ steps.images.outputs.list }}
           tags: |
             type=semver,pattern={{version}}
-            # I prerelease (v0.1.0-beta.1) non aggiornano i tag stabili né latest:
+            # I prerelease (v0.1.0-beta.2) non aggiornano i tag stabili `0.1`/`0`:
             # pubblicano la versione esatta e il canale `beta`.
             type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
             type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
             type=raw,value=beta,enable=${{ contains(github.ref_name, '-') }}
-            # latest si muove con una release stabile oppure con un run manuale
-            # dal branch di default; una beta non lo tocca.
-            type=raw,value=latest,enable=${{ (github.ref_type == 'tag' && !contains(github.ref_name, '-')) || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) }}
+            # latest segue ogni tag di release (anche beta) e un dispatch dal
+            # branch di default.
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) }}
             type=sha,format=short
 
       - name: Build and push Docker image
