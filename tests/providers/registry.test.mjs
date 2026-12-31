@@ -25,7 +25,7 @@ afterEach(() => {
   PROVIDERS.splice(0, PROVIDERS.length, ...initialProviders);
 });
 
-test('registro reale: StreamingCommunity e Guardaserie con descriptor, checkbox e chiavi', () => {
+test('registro reale: StreamingCommunity, Guardaserie e AltaDefinizione con descriptor, checkbox e chiavi', () => {
   assert.deepEqual(providerDescriptors(), [
     {
       id: 'streamingcommunity',
@@ -41,12 +41,20 @@ test('registro reale: StreamingCommunity e Guardaserie con descriptor, checkbox 
       configKey: 'guardaserieEnabled',
       domainsKey: 'guardaserie',
     },
+    {
+      id: 'altadefinizione',
+      label: 'AltaDefinizione',
+      envEnabled: 'ALTADEFINIZIONE_ENABLED',
+      configKey: 'altadefinizioneEnabled',
+      domainsKey: 'altadefinizione',
+    },
   ]);
   assert.deepEqual(providerManifestConfig(), [
     { key: 'streamingcommunityEnabled', title: 'Enable StreamingCommunity', type: 'checkbox' },
     { key: 'guardaserieEnabled', title: 'Enable Guardaserie', type: 'checkbox' },
+    { key: 'altadefinizioneEnabled', title: 'Enable AltaDefinizione', type: 'checkbox' },
   ]);
-  assert.deepEqual(providerConfigKeys(), ['streamingcommunityEnabled', 'guardaserieEnabled']);
+  assert.deepEqual(providerConfigKeys(), ['streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled']);
 });
 
 test('i provider registrati guidano descriptor, checkbox e chiavi config', () => {

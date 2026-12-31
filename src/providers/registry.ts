@@ -14,9 +14,14 @@ import type {
 } from '../types/provider.js';
 import { StreamingCommunityProvider } from './streamingcommunity.js';
 import { GuardaserieProvider } from './guardaserie.js';
+import { AltaDefinizioneProvider } from './altadefinizione.js';
 
 /** Registro dei provider attivi; l'ordine è quello di priorità degli stream. */
-export const PROVIDERS: StreamProvider[] = [new StreamingCommunityProvider(), new GuardaserieProvider()];
+export const PROVIDERS: StreamProvider[] = [
+  new StreamingCommunityProvider(),
+  new GuardaserieProvider(),
+  new AltaDefinizioneProvider(),
+];
 
 /** Provider abilitati: è il kill switch d'ambiente `*_ENABLED=false` a vincere. */
 export function providerDescriptors(): ProviderDescriptor[] {
