@@ -117,7 +117,7 @@ test('GET /status.json: shape senza mapping/catalog, versione e cache', { timeou
     });
 
     assert.deepEqual(Object.keys(body.addon).sort(), ['uptimeMs', 'version']);
-    assert.equal(body.addon.version, '0.1.0');
+    assert.equal(body.addon.version, pkgVersion);
     assert.ok(Number.isInteger(body.addon.uptimeMs) && body.addon.uptimeMs >= 0);
 
     const manifest = await (await fetch(`${server.base}/manifest.json`)).json();
@@ -157,7 +157,7 @@ test('GET /manifest.json: film e serie, idPrefixes, risorse e config', { timeout
     const manifest = await res.json();
 
     assert.equal(manifest.id, 'org.stremio.hany');
-    assert.equal(manifest.version, '0.1.0');
+    assert.equal(manifest.version, pkgVersion);
     assert.equal(manifest.name, 'HanY');
     assert.deepEqual(manifest.types, ['movie', 'series']);
     assert.deepEqual(manifest.idPrefixes, ['tt', 'tmdb', 'tvdb']);
