@@ -1,20 +1,18 @@
 /**
- * Fixing/unification of titles for streams: pure logic, extracted from the
- * stream handler so that you can test the regexes on the titles of providers.
+ * Unificazione dei titoli degli stream: logica pura, separata dall'handler
+ * per poterla testare senza il server.
  */
 import type { Stream } from 'stremio-addon-sdk';
-import { providerLabel } from './unifiedNames.js';
+import { PROVIDERS } from '../providers/registry.js';
 
-export function reverseProviderKey(label: string): string {
-    const l = label.toLowerCase();
-    if (l.includes('anime unity')) return 'animeunity';
-    if (l.includes('anime saturn')) return 'animesaturn';
-    if (l.includes('anime world')) return 'animeworld';
-    return 'generic';
+/** Slug del nome provider: 'Esempio TV' -> 'esempiotv'. */
+function providerSlug(label: string): string {
+    const slug = String(label || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '');
+    return slug || 'provider';
 }
 
 export function unifyStreams(original: Stream[], providerLabelName: string): Stream[] {
-    const providerKey = reverseProviderKey(providerLabelName);
+    const providerKey = providerSlug(providerLabelName);
     const seenUrls = new Set<string>();
     return original.map(st => {
         const url = (st as any).url || '';
@@ -26,23 +24,20 @@ export function unifyStreams(original: Stream[], providerLabelName: string): Str
         for (let i = 0; i < 3; i++) baseLine = baseLine.replace(/^\s*\[[^\]]+\]\s*/, '').trim();
         // Strip language markers or bullet language artifacts from base line
         baseLine = baseLine
-            .replace(/\s*[•▪]\s*\[?(?:SUB\s*ITA|SUB|ITA|CR)\]?/ig, '')
+            .replace(/\s*[•▪]\s*\[?(?:SUB\s*ITA|SUB|ITA)\]?/ig, '')
             .replace(/\s*\[(?:SUB\s*ITA|SUB|ITA)\]/ig, '')
             .replace(/\s*\b(ITA|SUB)\b/ig, '')
             .replace(/\s{2,}/g, ' ') // collapse spaces
             .trim();
-        // Cleanup universale aggiuntivo: rimuovi eventuali [ITA]/[SUB] residui attaccati senza spazio e lock icon per qualsiasi provider
+        // Rimuove marker residui attaccati al titolo e icone di lock.
         baseLine = baseLine
             .replace(/\[(?:SUB\s*ITA|SUB|ITA)\]/ig, '')
             .replace(/🔒|🔓FHD?|🔓/g, '')
             .replace(/\s{2,}/g, ' ')
             .replace(/\s+$/, '')
             .trim();
-        // Language detection: verifica prima 'sub', poi 'ita'.
-        const isSub = /\b(?:sub|sub[-_ ]?ita)\b|\[sub(?:[-_ ]?ita)?\]/i.test(rawTitle);
-        // "CR" è il doppiaggio Crunchyroll di AnimeWorld: stessa semantica di
-        // languageOf in catalog/matcher.ts, che lo legge come CR ITA.
-        const isIta = !isSub && (/\b(?:ita|cr)\b|\[(?:ita|cr)\]/i.test(rawTitle) || /\bdub\b/i.test(rawTitle));
+        // Lingua: ITA solo se il titolo lo dichiara, altrimenti SUB.
+        const isIta = /\b(?:ita|multi|dub)\b|\[(?:ita|multi|dub)\]/i.test(rawTitle);
         // Proxy detection (broadened):
         //  - /proxy/ path segment
         //  - presence of api_password= (EasyProxy wrapper)
@@ -79,7 +74,6 @@ export function unifyStreams(original: Stream[], providerLabelName: string): Str
         // (Provider label removed from multiline)
         const outLines: string[] = [];
         outLines.push(`🎞️ ${baseLine}`);
-        // Language line: se esplicitamente ITA mostra ITA, altrimenti SUB di default per anime
         outLines.push(`🎧 ${isIta ? 'ITA' : 'SUB'}`);
         // Build size/res combined line before proxy if present
         let sizeResLine = '';
@@ -93,28 +87,16 @@ export function unifyStreams(original: Stream[], providerLabelName: string): Str
         if (sizeResLine) outLines.push(sizeResLine);
         outLines.push(`🛡️ Proxy (${proxyOn ? 'ON' : 'OFF'})`);
         const unifiedTitle = outLines.join('\n');
-        // ---------------- BINGE GROUP LOGIC (CUSTOM MAP) ----------------
-        // animeunity/animeworld/animesaturn: std-ita | std-sub
-        // Altri provider (fallback): providerKey-std
         const lang = isIta ? 'ita' : 'sub';
         const mode = proxyOn ? 'proxy' : 'std';
-        let bingeGroup: string;
-        switch (providerKey) {
-            case 'animeunity':
-            case 'animeworld':
-            case 'animesaturn':
-                bingeGroup = `${providerKey}-${mode}-${lang}`;
-                break;
-            default:
-                bingeGroup = `${providerKey}-${mode}`;
-        }
+        const bingeGroup = `${providerKey}-${mode}-${lang}`;
         const existingHints = { ...((st as any).behaviorHints || {}) };
         if (proxyOn) {
             delete existingHints.notWebReady;
             delete existingHints.proxyHeaders;
         }
         const mergedHints = { ...existingHints, bingeGroup };
-        return { ...st, title: unifiedTitle, name: (st as any).name || providerLabel(providerKey), behaviorHints: mergedHints } as Stream;
+        return { ...st, title: unifiedTitle, name: (st as any).name || providerLabelName, behaviorHints: mergedHints } as Stream;
     }).filter(st => {
         const url = (st as any).url;
         if (!url) return true;
@@ -124,11 +106,10 @@ export function unifyStreams(original: Stream[], providerLabelName: string): Str
     });
 }
 
-/** Ordine storico dei provider nel sort dello stream handler. */
-export function providerRank(n: string): number {
-    const l = n.toLowerCase();
-    if (l.includes('anime unity')) return 1;
-    if (l.includes('anime saturn')) return 2;
-    if (l.includes('anime world')) return 3;
-    return 50;
+/** Posizione del provider nel registro: indice+1, 50 se sconosciuto. */
+export function providerRank(label: string): number {
+    const wanted = String(label || '').trim().toLowerCase();
+    if (!wanted) return 50;
+    const index = PROVIDERS.findIndex(p => p.descriptor.label.trim().toLowerCase() === wanted);
+    return index >= 0 ? index + 1 : 50;
 }

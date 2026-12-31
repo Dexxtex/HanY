@@ -1,58 +1,46 @@
 /**
- * Dispatch dell'id verso il metodo giusto del provider.
+ * Registro dei provider.
  *
- * Era scritto a mano tre volte in `addon.ts`, con gli stessi cinque
- * `startsWith` e lo stesso `toNumericId`. Un quarto provider significava
- * toccare cinque punti, e dimenticarne uno non dà errore: il provider
- * semplicemente non risponde a quell'id.
+ * Un provider nuovo si aggiunge qui: `PROVIDERS.push(new EsempioProvider())`.
+ * Manifest, landing, config e fan-out leggono questo elenco, quindi non
+ * servono modifiche a `addon.ts`, `config.ts` o `landingPage.ts`.
  */
-import type { StreamForStremio } from '../types/animeunity.js';
-import { toNumericId } from '../mapping/request.js';
+import type {
+  ProviderConfigBase,
+  ProviderDescriptor,
+  ProviderRequest,
+  ProviderStreamResult,
+  StreamProvider,
+} from '../types/provider.js';
+import { StreamingCommunityProvider } from './streamingcommunity.js';
 
-/**
- * I cinque metodi che ogni provider espone. Il contratto era implicito (stessi
- * nomi, stesse firme, nessuna dichiarazione): qui diventa esplicito, così il
- * compilatore sorveglia le firme quando si aggiunge un provider.
- */
-export interface StreamProvider {
-  handleKitsuRequest(id: string): Promise<{ streams: StreamForStremio[] }>;
-  handleMalRequest(id: string): Promise<{ streams: StreamForStremio[] }>;
-  handleImdbRequest(
-    id: string,
-    seasonNumber: number | null,
-    episodeNumber: number | null,
-    isMovie?: boolean
-  ): Promise<{ streams: StreamForStremio[] }>;
-  handleTmdbRequest(
-    id: string,
-    seasonNumber: number | null,
-    episodeNumber: number | null,
-    isMovie?: boolean
-  ): Promise<{ streams: StreamForStremio[] }>;
-  handleTvdbRequest(
-    id: string,
-    seasonNumber: number | null,
-    episodeNumber: number | null,
-    isMovie?: boolean
-  ): Promise<{ streams: StreamForStremio[] }>;
+/** Registro dei provider attivi; l'ordine è quello di priorità degli stream. */
+export const PROVIDERS: StreamProvider[] = [new StreamingCommunityProvider()];
+
+/** Provider abilitati: è il kill switch d'ambiente `*_ENABLED=false` a vincere. */
+export function providerDescriptors(): ProviderDescriptor[] {
+  return PROVIDERS.map((p) => p.descriptor);
 }
 
-/** Un id che nessun provider riconosce non è un errore: è zero stream. */
-export function dispatchRequest(
+/** Checkbox provider da mettere nel manifest: `config` li mostra in Stremio. */
+export function providerManifestConfig(): { key: string; title: string; type: 'checkbox' }[] {
+  return PROVIDERS.map((p) => ({
+    key: p.descriptor.configKey,
+    title: `Enable ${p.descriptor.label}`,
+    type: 'checkbox' as const,
+  }));
+}
+
+/** Chiavi booleane delle checkbox provider (per la normalizzazione config). */
+export function providerConfigKeys(): string[] {
+  return PROVIDERS.map((p) => p.descriptor.configKey);
+}
+
+/** Dispatch unico: ogni provider decide da sé se sa rispondere all'id. */
+export function dispatchProvider(
   provider: StreamProvider,
-  id: string,
-  seasonNumber: number | null,
-  episodeNumber: number | null,
-  isMovie: boolean
-): Promise<{ streams: StreamForStremio[] }> {
-  if (id.startsWith('kitsu:')) return provider.handleKitsuRequest(id);
-  if (id.startsWith('mal:')) return provider.handleMalRequest(id);
-  if (id.startsWith('tt')) return provider.handleImdbRequest(id, seasonNumber, episodeNumber, isMovie);
-  if (id.startsWith('tmdb:')) {
-    return provider.handleTmdbRequest(toNumericId(id), seasonNumber, episodeNumber, isMovie);
-  }
-  if (id.startsWith('tvdb:')) {
-    return provider.handleTvdbRequest(toNumericId(id), seasonNumber, episodeNumber, isMovie);
-  }
-  return Promise.resolve({ streams: [] });
+  req: ProviderRequest,
+  config: ProviderConfigBase
+): Promise<ProviderStreamResult> {
+  return provider.handleRequest(req, config);
 }

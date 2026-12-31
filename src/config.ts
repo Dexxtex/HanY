@@ -6,6 +6,7 @@
 
 import { createHash } from 'node:crypto';
 import { debug } from './utils/logger.js';
+import { providerConfigKeys } from './providers/registry.js';
 
 export interface AddonConfig {
     tmdbApiKey?: string;
@@ -13,13 +14,10 @@ export interface AddonConfig {
     tvdbPin?: string;
     easyProxyUrl?: string;
     easyProxyPassword?: string;
-    animeunityEnabled?: boolean;
-    animeunityDirect?: boolean;
-    animeunityProxy?: boolean;
-    animesaturnEnabled?: boolean;
-    animeworldEnabled?: boolean;
     /** Scelta Direct della landing: la riproduzione ignora EasyProxy, anche quello dell'env. */
     directPlayback?: boolean;
+    /** Checkbox dei provider: le chiavi arrivano dal registro. */
+    [key: string]: unknown;
 }
 
 // Validazione: verifica che un valore JSON sia un oggetto config valido (non null, non array)
@@ -63,40 +61,29 @@ export function resolvePlaybackProxyUrl(
 // Gestisce il caso problematico dove "false" come stringa diventa truthy.
 export function normalizeConfig(raw: Record<string, unknown>): AddonConfig {
     const result: AddonConfig = {};
+    const providerKeys = new Set(providerConfigKeys());
     for (const [key, value] of Object.entries(raw)) {
         if (key === 'easyProxyUrl') {
             // Solo URL: rimuovi trailing slash
             if (typeof value === 'string') {
                 const str = value.trim().replace(/\/+$/, '');
-                if (str) (result as any)[key] = str;
+                if (str) result[key] = str;
             }
         } else if (key === 'tmdbApiKey' || key === 'tvdbApiKey' || key === 'tvdbPin') {
             // Chiavi API: trimma ma non toccare slash
             if (typeof value === 'string') {
                 const str = value.trim();
-                if (str) (result as any)[key] = str;
+                if (str) result[key] = str;
             }
         } else if (key === 'easyProxyPassword') {
             // Password: preserva ESATTAMENTE come fornita (niente trim, niente replace)
             if (typeof value === 'string') {
-                (result as any)[key] = value;
+                result[key] = value;
             }
-        } else if (key === 'animeunityEnabled' || key === 'animesaturnEnabled' ||
-                   key === 'animeworldEnabled' || key === 'animeunityDirect' ||
-                   key === 'animeunityProxy' || key === 'directPlayback') {
+        } else if (key === 'directPlayback' || providerKeys.has(key)) {
             // Normalizza booleani da qualsiasi formato (stringa, numero, bool)
-            if (typeof value === 'boolean') {
-                (result as any)[key] = value;
-            } else if (typeof value === 'number') {
-                (result as any)[key] = value !== 0;
-            } else if (typeof value === 'string') {
-                const lower = value.toLowerCase().trim();
-                if (lower === 'true' || lower === '1' || lower === 'on' || lower === 'yes') {
-                    (result as any)[key] = true;
-                } else if (lower === 'false' || lower === '0' || lower === 'off' || lower === 'no') {
-                    (result as any)[key] = false;
-                }
-            }
+            const normalized = normalizeBool(value);
+            if (normalized !== undefined) result[key] = normalized;
         }
         // Altrimenti ignora campi non riconosciuti
     }
@@ -195,8 +182,8 @@ export function parseConfigFromArgs(args: any): AddonConfig {
                         debug(4, 'Addon', 'Base64 content is not valid JSON');
 
                         // Prova a estrarre JSON dalla stringa decodificata.
-                        // indexOf/lastIndexOf e non /({.*})/: su un segmento da 12 KB
-                        // senza parentesi il backtracking costa ~50 ms di event loop.
+                        // indexOf/lastIndexOf e non /({.*})/: su un segmento lungo
+                        // senza parentesi il backtracking costa decine di ms di event loop.
                         const firstBrace = decoded.indexOf('{');
                         const lastBrace = decoded.lastIndexOf('}');
                         const extractedJson = firstBrace !== -1 && lastBrace > firstBrace
@@ -229,8 +216,8 @@ export function parseConfigFromArgs(args: any): AddonConfig {
 }
 
 export function providerCacheKey(type: string, id: string, configDigest: string): string {
-    // SHA-256 digest of the effective config ensures different passwords
-    // and every flag that changes stream output produce different cache entries.
+    // Il digest della config effettiva tiene separate le voci: password o flag
+    // diversi che cambiano gli stream non condividono la cache.
     return `${type}|${id}|${configDigest}`;
 }
 
@@ -242,12 +229,7 @@ export interface ProviderCacheConfigInput {
     tmdbApiKey: string;
     tvdbApiKey: string;
     tvdbPin: string;
-    animeunityEnabled: boolean;
-    animesaturnEnabled: boolean;
-    animeworldEnabled: boolean;
-    animeunityDirect?: unknown;
-    animeunityProxy?: unknown;
-    mappingVersion: string;
+    providers: Record<string, boolean>;
 }
 
 /** SHA-256 della config che influenza gli stream: password diverse, entry diverse. */
@@ -255,6 +237,12 @@ export function providerConfigDigest(input: ProviderCacheConfigInput): string {
     const secretHash = (value: string): string => value
         ? createHash('sha256').update(value).digest('hex').slice(0, 16)
         : '';
+    // Chiavi ordinate: lo stesso set di provider deve dare lo stesso digest a
+    // prescindere dall'ordine del registro.
+    const providers: Record<string, boolean> = {};
+    for (const key of Object.keys(input.providers || {}).sort()) {
+        providers[key] = !!input.providers[key];
+    }
     return createHash('sha256').update(JSON.stringify({
         type: input.type,
         proxyUrl: input.proxyUrl || '',
@@ -262,12 +250,7 @@ export function providerConfigDigest(input: ProviderCacheConfigInput): string {
         tmdbKeyHash: secretHash(input.tmdbApiKey),
         tvdbKeyHash: secretHash(input.tvdbApiKey),
         tvdbPinHash: secretHash(input.tvdbPin),
-        animeunityEnabled: !!input.animeunityEnabled,
-        animesaturnEnabled: !!input.animesaturnEnabled,
-        animeworldEnabled: !!input.animeworldEnabled,
-        animeunityDirect: normalizeBool(input.animeunityDirect),
-        animeunityProxy: normalizeBool(input.animeunityProxy),
+        providers,
         tvdb: input.id.startsWith('tvdb:'),
-        mappingVersion: input.mappingVersion,
     })).digest('hex');
 }

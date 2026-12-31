@@ -29,18 +29,11 @@ server.log
 *.pid
 *.tmp
 
-# --- Backup generati a runtime (update_domains.py) ---
+# --- Backup generati a runtime ---
 *.bak
 *.jsonbk
 
-# --- Test e script locali ---
-# La suite resta in locale: non e' versionata e non entra nell'immagine.
-# I test del resolver S0 restano tracciati: sono la regressione di un errore
-# gia' pagato (from arbitrario). Il resto di tests/ resta locale.
-/tests/*
-!/tests/ops/
-# Il setup lo carica `pnpm test` con --import: senza, il CI non parte.
-!/tests/setup.mjs
+# --- Script locali ---
 test-provider*.ps1
 
 # --- IDE e sistema ---
@@ -68,7 +61,7 @@ PENDING_COMMITS.md
 .opencode/*.json
 
 # --- Materiale di ricerca: resta locale, non va su GitHub ---
-# Misure sui tre siti, sonde e dump: servono a chi indaga, non al progetto.
+# Misure sui siti, sonde e dump: servono a chi indaga, non al progetto.
 /sweep-blocks/
 /sweep-*/
 /scripts/research/

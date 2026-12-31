@@ -2,7 +2,7 @@
  * Debug logging with four intensity levels.
  *
  * 1 = lifecycle: requests, provider fan-out, final stream count
- * 2 = decisions: mapping hits/misses, searches, cache hits, gate results
+ * 2 = decisions: searches, cache hits, provider choices
  * 3 = details: candidates, filters, episode alignment
  * 4 = trace: HTTP/proxy traffic and raw candidate dumps
  *

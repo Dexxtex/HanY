@@ -14,7 +14,6 @@ package-lock.json
 .github
 .gitignore
 .dockerignore
-README.md
 AGENTS.md
 DECISIONS.md
 PENDING_COMMITS.md
@@ -29,13 +28,9 @@ graphify-out
 .graphifyignore
 .opencode
 
-# --- Script: nel container servono solo build e converter del mapping ---
+# --- Script: nel container serve solo lo script di copia della build ---
 scripts/*
 !scripts/build/build-copy.js
-!scripts/build/build-anime-mapping.mjs
-# Tabelle di join del converter: senza, il backfill gira con le mappe vuote.
-!scripts/build/mdblist-tmdb.json
-!scripts/build/simkl-kitsu.json
 
 # --- Backup generati a runtime ---
 config/*.jsonbk

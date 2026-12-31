@@ -51,26 +51,21 @@ COPY --from=builder --chown=appuser:nodejs /app/package.json ./package.json
 COPY --from=builder --chown=appuser:nodejs /app/addon-config.json ./addon-config.json
 COPY --from=builder --chown=appuser:nodejs /app/config ./config
 COPY --from=builder --chown=appuser:nodejs /app/public ./public
-# Converter incrementale del mapping. Va lanciato puntando l'indice sul volume,
-# altrimenti scrive fuori dal volume (il file si perde alla ricreazione del
-# container) mentre il ledger sul volume avanza lo stesso:
-#   docker exec -e ANIME_MAPPING_FILE=/app/data/anime-seasons.json HanY node scripts/build/build-anime-mapping.mjs --limit=200
-# Qui servono solo gli script e le correzioni manuali: l'indice lo passa l'env.
+# `.dockerignore` lascia passare solo `scripts/build/build-copy.js`.
 COPY --from=builder --chown=appuser:nodejs /app/scripts ./scripts
-COPY --from=builder --chown=appuser:nodejs /app/src/mapping/overrides.json ./src/mapping/overrides.json
 
 # Switcha a utente non-root
 USER appuser
 
-# EXPOSE si espande a build time: resta 7000 anche con `-e PORT=8123`. La porta
+# EXPOSE si espande a build time: resta 7010 anche con `-e PORT=8123`. La porta
 # pubblicata e `PORT` devono coincidere (`-p 8123:8123 -e PORT=8123`); `-P` vale
 # solo con la porta di default.
-ENV PORT=7000
-EXPOSE 7000
+ENV PORT=7010
+EXPOSE 7010
 
 # Health check per orchestrator (Docker/Kubernetes)
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD node -e "const port = process.env.PORT || 7000; require('http').get('http://127.0.0.1:' + port + '/', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
+  CMD node -e "const port = process.env.PORT || 7010; require('http').get('http://127.0.0.1:' + port + '/', (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"
 
 # CMD exec form (non shell) per corretto signal handling
 CMD ["node", "dist/addon.js"]

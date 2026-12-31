@@ -7,7 +7,6 @@ import * as fs from 'fs';
 import * as path from 'path';
 import express, { Request, Response as ExpressResponse, NextFunction } from 'express';
 import { createHash } from 'node:crypto';
-import { nextSeasonFirstId } from './mapping/index.js';
 import { nextEpisodeId } from './utils/next-episode.js';
 import {
     isValidConfigObject,
@@ -19,38 +18,30 @@ import {
     resolvePlaybackProxyUrl,
     type AddonConfig,
 } from './config.js';
-import { AnimeUnityProvider } from './providers/animeunity-provider.js';
-import { dispatchRequest } from './providers/registry.js';
+import {
+    PROVIDERS,
+    dispatchProvider,
+    providerConfigKeys,
+    providerManifestConfig,
+} from './providers/registry.js';
+import { parseRequestId } from './providers/request.js';
+import type { ProviderConfigBase, ProviderRequest } from './types/provider.js';
 import { collectProviderStreams } from './stream.js';
-import { PROVIDER_TIMEOUT_MS, providerRequestStore } from './providers/anime-core/fetch-resource.js';
-import { cooldownSnapshot } from './providers/anime-core/net-policy.js';
-import { providerLabel } from './utils/unifiedNames.js';
+import { PROVIDER_TIMEOUT_MS, providerRequestStore } from './providers/core/fetch-resource.js';
+import { cooldownSnapshot } from './providers/core/net-policy.js';
 import { landingTemplate } from './landingPage.js';
-import { toNumericId, parseRequestId } from './mapping/request.js';
-import { getCatalogStatus } from './catalog/matcher.js';
-import { getMappingStatus, getMappingVersion, MAPPING_REFRESH_INTERVAL_MS, MAPPING_STALE_MS, refreshMappingFromUrl } from './mapping/index.js';
-import { CATALOG_REFRESH_INTERVAL_MS, refreshCatalogFromUrl } from './catalog/remote.js';
 import { debug, DEBUG_LEVEL } from './utils/logger.js';
 import { unifyStreams, providerRank } from './utils/streamTitle.js';
 import { sendHtmlResponse } from './utils/http.js';
 import { detectPublicBaseUrl, withInstanceAssets } from './utils/public-url.js';
 import { hasConfigSegment, withoutConfigHints } from './utils/manifest.js';
-import { AnimeUnityConfig } from './types/animeunity.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// ================= TYPES & INTERFACES =================
-
 let warnedMissingTmdbKey = false;
 
-// ===== STREAM ORDERING (Anime-only) =====
-/**
- * Ordina gli stream per titolo in modo alfabetico (case-insensitive).
- * Modifica l'array in-place.
- * Nota: l'addon è dedicato esclusivamente agli anime, quindi
- * non servono priorità per sport/TV live.
- */
+/** Ordina gli stream per titolo (case-insensitive), in-place. */
 function sortStreamsByPriority(streams: { url?: string; title?: string }[]): void {
     streams.sort((a, b) => {
         const titleA = (a.title || '').toString().toLowerCase();
@@ -59,14 +50,13 @@ function sortStreamsByPriority(streams: { url?: string; title?: string }[]): voi
     });
 }
 
-// ================= MANIFEST BASE (restored) =================
 const baseManifest: Manifest = {
     id: "org.stremio.hany",
     version: "0.1.0",
     name: "HanY",
     description: "HanY - addon per film e serie TV",
-    types: ["movie", "series", "anime"],
-    idPrefixes: ["tt", "kitsu", "mal", "tmdb", "tvdb"],
+    types: ["movie", "series"],
+    idPrefixes: ["tt", "tmdb", "tvdb"],
     catalogs: [],
     // Il tipo `Manifest` dell'SDK dichiara `resources: string[]`, ma il protocollo
     // ammette anche `{name, types, idPrefixes}`: il cast copre il buco dei tipi.
@@ -74,7 +64,7 @@ const baseManifest: Manifest = {
         "stream",
         // Evento di riproduzione: Stremio lo manda a ogni addon che dichiara la
         // risorsa, con currentTime e duration in ms. La risposta non viene usata.
-        { name: "player", types: ["series", "anime", "movie"], idPrefixes: ["mal", "kitsu", "tt", "tmdb", "tvdb"] },
+        { name: "player", types: ["movie", "series"], idPrefixes: ["tt", "tmdb", "tvdb"] },
     ] as any,
     behaviorHints: { configurable: true },
     config: [
@@ -83,9 +73,7 @@ const baseManifest: Manifest = {
         { key: "tvdbPin", title: "TVDB PIN (opzionale)", type: "password" },
         { key: "easyProxyUrl", title: "☂️ EasyProxy URL", type: "text" },
         { key: "easyProxyPassword", title: "EasyProxy Password (opzionale)", type: "password" },
-        { key: "animeunityEnabled", title: "Enable AnimeUnity", type: "checkbox" },
-        { key: "animesaturnEnabled", title: "Enable AnimeSaturn", type: "checkbox" },
-        { key: "animeworldEnabled", title: "Enable AnimeWorld", type: "checkbox" },
+        ...providerManifestConfig(),
     ],
 };
 
@@ -116,14 +104,11 @@ function loadCustomConfig(): Manifest {
     return baseManifest;
 }
 
-// ✅ DICHIARAZIONE delle variabili globali del builder
 let globalBuilder: any;
 let globalAddonInterface: any;
 let globalRouter: any;
 
-
 try {
-    // ✅ INIZIALIZZA IL ROUTER GLOBALE
     console.log('🔧 Initializing global router...');
     globalBuilder = createBuilder();
     globalAddonInterface = globalBuilder.getInterface();
@@ -133,33 +118,14 @@ try {
     console.error('❌ Errore nell\'inizializzazione del router:', error);
 }
 
-// Provider extraction cache for anime requests.
-// CPU profile showed the dominant CPU consumer was provider URL extraction
-// (cheerio+parse5 HTML parsing) on anime stream requests. The same
-// imdbId gets clicked by many users in quick succession, each click re-runs
-// the full provider fan-out. Caching the resulting Stream[] for 5 min
-// coalesces repeat plays.
+// Cache del fan-out: lo stesso id viene richiesto a ogni play (chiudi e riprendi,
+// cambio stream) e ogni volta rifarebbe tutto il fan-out. La chiave include la
+// config utente che cambia gli stream, così setup diversi non condividono voci.
 //
-// Cache key includes the user config that affects output (EasyProxy creds + the
-// enabled-provider set + fastMode + a few other toggles) so different user
-// setups don't share entries. Within the same shared-config group, repeat
-// plays hit the cache.
-//
-// IMPORTANT: cached values are JSON-roundtripped to flatten V8 sliced
-// strings. Without this, Stream.title/url/name from provider extractors
-// often hold sliced-string views of the source upstream HTML pages — a
-// heap snapshot showed each cached entry pinning ~2 MB of HTML in heap
-// (59 cached entries → ~120 MB leaked).
-//
-// Disable with PROVIDER_CACHE_DISABLE=1.
-// 15 minuti, non 5: una voce costa ~1,1 KB (4 stream) e il fan-out a freddo
-// costa ~4 s su 3 host. La finestra serve alla riapertura dello stesso episodio
-// (chiudi e riprendi, cambio stream), non alla durata della riproduzione:
-// Stremio risolve una volta e il player usa quell'URL fino alla fine.
+// I valori in cache passano da JSON: senza, title/url restano viste slice
+// dell'HTML di origine e la voce trattiene in heap la pagina intera.
+// Disattivabile con PROVIDER_CACHE_DISABLE=1.
 const PROVIDER_CACHE_TTL_MS = 15 * 60 * 1000;
-// 5.000 voci = ~5,5 MB misurati: con 500 una serie da 100 episodi la svuota
-// gia' a meta'. Il container tiene 13 MB di mapping e 6 MB di catalogo, quindi
-// 5 MB di cache non sposta niente.
 const PROVIDER_CACHE_MAX_ENTRIES = 5000;
 const PROVIDER_CACHE_DISABLED: boolean = (() => {
     try {
@@ -167,15 +133,9 @@ const PROVIDER_CACHE_DISABLED: boolean = (() => {
         return v === '1' || v === 'true' || v === 'on' || v === 'yes';
     } catch { return false; }
 })();
-// Tetto per provider. La costante sta in fetch-resource.ts (una casa sola):
-// anche i retry interni dei provider devono starci. Con `null` un provider
-// nuovo che dimentica il quinto argomento blocca `Promise.all` e la risposta
-// non parte mai.
-// Una risposta vuota non è un guasto: è "questo titolo non c'è". Cacharla per
-// pochi minuti evita che ogni play ripaghi il fan-out intero (3 host x 3-4 hop).
-// Corto di proposito: un titolo appena aggiunto al sito deve comparire subito.
-// 5 minuti, non 90 s: un titolo che non c'e' costa un fan-out intero (~4 s) a
-// ogni play, e un titolo appena aggiunto al sito compare comunque entro 5'.
+// Una risposta vuota non è un guasto ma "questo titolo non c'è": cacharla
+// evita di ripagare il fan-out a ogni play. Finestra corta: un titolo aggiunto
+// al sito deve comparire presto.
 const PROVIDER_NEGATIVE_TTL_MS = 5 * 60 * 1000;
 const _providerStreamCache = new Map<string, { streams: Stream[]; ts: number; ttl: number }>();
 
@@ -196,16 +156,12 @@ function _providerCacheSet(type: string, id: string, configDigest: string, strea
     const ttl = streams.length === 0 ? PROVIDER_NEGATIVE_TTL_MS : PROVIDER_CACHE_TTL_MS;
     if (ttl <= 0) return;
     const k = providerCacheKey(type, id, configDigest);
-    // Flatten cached streams to break V8 sliced-string retention of upstream
-    // HTML. Without this, Stream.title/url often hold sliced-string views of
-    // the source HTML page, pinning megabytes per cache entry. JSON roundtrip
-    // materializes every string into a fresh contiguous buffer.
     let toStore: any[];
     try {
         toStore = JSON.parse(JSON.stringify(streams));
     } catch (_e) {
-        // Stream may contain non-JSON-safe values (Buffer in proxyHeaders).
-        // Fall back to a shallow flatten of common string fields.
+        // Valori non serializzabili (es. Buffer in proxyHeaders): si copiano
+        // solo i campi testuali, che sono quelli che trattengono gli slice.
         toStore = streams.map((s: any) => {
             if (!s || typeof s !== 'object') return s;
             const out: any = { ...s };
@@ -220,7 +176,7 @@ function _providerCacheSet(type: string, id: string, configDigest: string, strea
     _providerStreamCache.delete(k);
     _providerStreamCache.set(k, { streams: toStore, ts: Date.now(), ttl });
     debug(3, 'Addon/Cache', 'store', { type, id, streams: toStore.length });
-    // Bounded LRU-ish: when over limit, drop expired first, then oldest.
+    // Limite di voci: prima le scadute, poi le più vecchie.
     if (_providerStreamCache.size > PROVIDER_CACHE_MAX_ENTRIES) {
         const now = Date.now();
         for (const [key, val] of _providerStreamCache) {
@@ -234,22 +190,16 @@ function _providerCacheSet(type: string, id: string, configDigest: string, strea
 }
 
 // === PRE-CACHE DELL'EPISODIO SUCCESSIVO ===
-// Stremio manda gli eventi player con currentTime e duration: oltre la soglia
-// l'episodio sta per finire, quindi si scalda la voce di cache del successivo.
-// Non aggiunge una risoluzione: sposta indietro quella che il click avrebbe
-// fatto (il click poi e' un cache hit). Il costo e' la risoluzione sprecata da
-// chi supera la soglia e non continua.
-//
-// La soglia sta sotto l'inizio dei titoli di coda (misurato: ~94% su episodi da
-// 24 minuti): chi arriva ai titoli ha finito l'episodio e clicchera' il
-// successivo, quindi il pre-cache deve essere gia' partito. Al 97% arrivava
-// dopo, e chi si fermava sui titoli non lo riceveva.
+// Stremio manda gli eventi player con currentTime e duration: vicino alla fine
+// si scalda la voce di cache del successivo, così il click successivo è un hit.
+// Il pre-cache non aggiunge una risoluzione: sposta indietro quella che il click
+// avrebbe fatto.
 const PRIME_AT = 0.9;
-/** Una voce per episodio: gli eventi sono ~10 per episodio, il pre-cache uno. */
+/** Una voce per episodio: gli eventi sono molti, il pre-cache uno. */
 const primed = new Set<string>();
 const PRIMED_MAX = 100;
 /** Ultima config vista da una richiesta di stream: se l'evento player arriva
- *  senza config, il pre-cache usa questa. L'addon e' di un solo utente. */
+ *  senza config, il pre-cache usa questa. L'addon è di un solo utente. */
 let lastStreamConfig: any = null;
 
 function configDigest(config: any): string {
@@ -258,12 +208,8 @@ function configDigest(config: any): string {
     } catch { return '-'; }
 }
 
-/**
- * Scalda la cache dell'episodio successivo. Se nello stesso id non c'e' (ultimo
- * di stagione) prova il primo della stagione successiva: per Kitsu e' un
- * kitsuId diverso, per MAL e' la stagione dopo nello stesso id.
- */
-async function primeEpisode(addonInterface: any, type: string, nextId: string, currentId: string, config: any): Promise<boolean> {
+/** Scalda la cache dell'episodio successivo. */
+async function primeEpisode(addonInterface: any, type: string, nextId: string, config: any): Promise<boolean> {
     try {
         // `get` sta sull'interfaccia (`builder.js:80-82`), non sul builder.
         const { streams } = await addonInterface.get('stream', type, nextId, {}, config);
@@ -274,20 +220,13 @@ async function primeEpisode(addonInterface: any, type: string, nextId: string, c
             return true;
         }
         console.log(`[player] pre-cache vuoto per ${nextId}: episodio futuro o errore a monte (vedi log del provider)`);
-        const kitsu = String(currentId).match(/^kitsu:(\d+):(\d+)$/i);
-        if (!kitsu) return false;
-        const seasonNext = nextSeasonFirstId(kitsu[1], Number(kitsu[2]));
-        if (!seasonNext) return false;
-        const { streams: altrove } = await addonInterface.get('stream', type, seasonNext, {}, config);
-        console.log(`[player] stagione successiva ${seasonNext}: ${altrove?.length || 0} stream`);
-        return Boolean(altrove?.length);
+        return false;
     } catch (err: any) {
         console.log(`[player] pre-cache fallito per ${nextId}: ${err?.message || err}`);
         return false;
     }
 }
 
-// Funzione per creare il builder con configurazione dinamica
 export function createBuilder() {
     const manifest = loadCustomConfig();
     const builder = new addonBuilder(manifest);
@@ -296,7 +235,7 @@ export function createBuilder() {
     // Stremio manda action=start|pause|stop con currentTime e duration: serve a
     // sapere quando un episodio sta per finire, per scaldare il successivo.
     // `defineResourceHandler` esiste nel runtime dell'SDK (builder.js:59) ma non
-    // nei suoi tipi: il cast e' l'unico modo senza un .d.ts nostro.
+    // nei suoi tipi: il cast è l'unico modo senza un .d.ts nostro.
     (builder as any).defineResourceHandler('player', async ({ type, id, extra, config }: any) => {
         const action = String(extra?.action || '');
         const currentTime = Number(extra?.currentTime);
@@ -305,14 +244,14 @@ export function createBuilder() {
         const cfg = config && Object.keys(config).length ? config : lastStreamConfig;
         console.log(`[player] ${type}/${id} ${action} ${(pct * 100).toFixed(0)}% cfg=${configDigest(cfg)}`);
 
-        if (type !== 'series' && type !== 'anime') return {};
+        if (type !== 'series') return {};
         if (pct < PRIME_AT) return {};
         const next = nextEpisodeId(id);
         if (!next || primed.has(next)) return {};
         primed.add(next);
         if (primed.size > PRIMED_MAX) primed.delete(primed.values().next().value as string);
         // In sottofondo: la risposta a Stremio non aspetta la risoluzione.
-        void primeEpisode(builder.getInterface(), type, next, id, cfg).then((ok) => {
+        void primeEpisode(builder.getInterface(), type, next, cfg).then((ok) => {
             // Il pre-cache fallito o vuoto si riprova al prossimo evento: restare
             // in `primed` lo spegne per tutta la vita del processo.
             if (!ok) primed.delete(next);
@@ -338,16 +277,12 @@ export function createBuilder() {
             // pre-cache parte con la config del server invece che dell'utente.
             if (requestConfig && Object.keys(requestConfig).length) lastStreamConfig = requestConfig;
             try {
-                // Normalize type: handle Italian endpoint names (film->movie, serie->series)
-                let normalizedType = type;
-                if (type === 'film') normalizedType = 'movie';
-                if (type === 'serie') normalizedType = 'series';
-                // Use normalized type for all downstream logic
-                type = normalizedType;
+                // Nomi italiani degli endpoint: film→movie, serie→series.
+                const normalizedType = type === 'film' ? 'movie' : type === 'serie' ? 'series' : type;
 
                 // `type` è un segmento URL e finisce nella chiave della cache del
                 // fan-out: senza il confronto col manifest, ogni variante inventata
-                // crea una chiave nuova e rifà le richieste ai tre siti.
+                // crea una chiave nuova e rifà le richieste ai provider.
                 if (!baseManifest.types.includes(normalizedType)) {
                     debug(2, 'Addon', 'tipo non dichiarato nel manifest', { type: normalizedType });
                     return { streams: [] };
@@ -356,12 +291,11 @@ export function createBuilder() {
                 const requestStarted = Date.now();
                 debug(1, 'Addon', 'stream request', { type: normalizedType, id });
 
-                // EasyProxy viene preso dalla config dell'utente (requestConfig)
-                // Se l'utente non ha EasyProxy configurato, usa env vars come fallback (per installazioni locali)
-                // MAI da una cache globale (che era il bug: veniva contaminata da altri utenti)
+                // La config viene solo dalla richiesta: quella del server è separata
+                // e una cache globale la contaminerebbe con quella di altri utenti.
                 let config: AddonConfig = {};
                 if (requestConfig && typeof requestConfig === 'string') {
-                    // Edge case: SDK passed config as raw string (base64/JSON) instead of parsed object
+                    // L'SDK può passare la config come stringa grezza (base64/JSON).
                     try {
                         const parsed = parseConfigFromArgs(requestConfig);
                         if (isValidConfigObject(parsed) && Object.keys(parsed).length > 0) {
@@ -371,23 +305,12 @@ export function createBuilder() {
                         // Ignore unparseable raw config
                     }
                 } else if (requestConfig && typeof requestConfig === 'object' && isValidConfigObject(requestConfig) && Object.keys(requestConfig).length > 0) {
-                    // Normalizza e valida la config prima di usarla
                     config = normalizeConfig(requestConfig);
                 }
 
-                // NOTE: Il middleware ora converte Base64→JSON prima che l'SDK processi la request,
-                // quindi requestConfig dovrebbe sempre contenere la config utente correttamente.
-
-                // API Mode detection: when config has NO explicit provider settings, assume direct API call
-                // Direct API call = curl to /stream/movie/xxx.json without any config
-                // User with config (even without EasyProxy) should NOT trigger API mode
-                const hasAnyProviderSetting = (() => {
-                    const cfg = config as any;
-                    const providerKeys = [
-                        'animesaturnEnabled', 'animeworldEnabled', 'animeunityEnabled'
-                    ];
-                    return providerKeys.some(k => cfg[k] !== undefined);
-                })();
+                // Chiamata diretta all'API (nessuna config utente): tutti i provider
+                // rispondono, così `curl /stream/...` è un modo per provare l'addon.
+                const hasAnyProviderSetting = providerConfigKeys().some(k => (config as any)[k] !== undefined);
                 const isDirectAPICall = !hasAnyProviderSetting;
 
                 // EasyProxy: stessa regola delle altre variabili condivise con l'env
@@ -398,6 +321,7 @@ export function createBuilder() {
                     config.easyProxyUrl,
                     process.env.EASYPROXY_URL
                 );
+
                 // La password del server si usa quando il proxy attivo è quello del server:
                 // un proxy personalizzato dell'utente usa solo la propria password.
                 // Non è un confine di sicurezza: `EASYPROXY_URL` è pubblicato in chiaro
@@ -413,43 +337,45 @@ export function createBuilder() {
                     ? String(config.easyProxyPassword || (isServerProxy ? process.env.EASYPROXY_PASSWORD : '') || '')
                     : '';
 
-                const allStreams: Stream[] = [];
-                let _providerConfigSig = ''; // Dichiarato qui per essere in scope nel cache-set finale
-                let providerFailure = false;
+                const tmdbKey = String(config.tmdbApiKey || process.env.TMDB_API_KEY || '').trim();
+                const tvdbApiKey = String(config.tvdbApiKey || process.env.TVDB_API_KEY || '').trim();
+                const tvdbPin = String(config.tvdbPin || process.env.TVDB_PIN || '').trim();
 
-                // === LOGICA ANIME/FILM (originale) ===
-                // Per tutto il resto, usa solo easyProxyUrl/easyProxyPassword
-                // Gestione AnimeUnity per ID Kitsu o MAL con fallback variabile ambiente
+                if (!tmdbKey && !warnedMissingTmdbKey) {
+                    warnedMissingTmdbKey = true;
+                    console.warn('[Config] TMDB_API_KEY missing: title resolution fallbacks are disabled');
+                }
 
-                const envFlag = (name: string) => normalizeBool(process.env[name]);
+                const parsed = parseRequestId(id);
 
-                const rc = requestConfig as any;
                 // L'env è solo un kill switch: `false` toglie il provider, `true` o
-                // assente lasciano decidere la configurazione dell'utente. Con `??`
-                // un `=true` in env.example rendeva inerti le checkbox della landing.
-                const enabledBy = (envName: string, fromConfig: boolean | undefined, fromRequest: boolean | undefined) =>
-                    envFlag(envName) === false ? false : (isDirectAPICall || fromConfig === true || fromRequest === true);
-                const animeUnityEnabled = enabledBy('ANIMEUNITY_ENABLED', config.animeunityEnabled, rc?.animeunityEnabled);
-                const animeSaturnEnabled = enabledBy('ANIMESATURN_ENABLED', config.animesaturnEnabled, rc?.animesaturnEnabled);
-                const animeWorldEnabled = enabledBy('ANIMEWORLD_ENABLED', config.animeworldEnabled, rc?.animeworldEnabled);
+                // assente lasciano decidere la configurazione dell'utente.
+                const envFlag = (name: string) => normalizeBool(process.env[name]);
+                const enabledBy = (envName: string, fromConfig: boolean | undefined) =>
+                    envFlag(envName) === false ? false : (isDirectAPICall || fromConfig === true);
+
+                const providerEnabled: Record<string, boolean> = Object.fromEntries(
+                    PROVIDERS.map(p => [
+                        p.descriptor.id,
+                        !!enabledBy(p.descriptor.envEnabled, (config as any)[p.descriptor.configKey]),
+                    ])
+                );
 
                 debug(2, 'Addon', 'providers resolved', {
                     directApiCall: isDirectAPICall,
-                    animeUnityEnabled: !!animeUnityEnabled,
-                    animeSaturnEnabled: !!animeSaturnEnabled,
-                    animeWorldEnabled: !!animeWorldEnabled,
+                    enabled: providerEnabled,
                     easyProxyPlayback: !!easyProxyUrl,
-                    scrapingProxy: !!(process.env.PROXY || process.env.AU_PROXY || process.env.AS_PROXY || process.env.AW_PROXY),
+                    scrapingProxy: !!process.env.PROXY,
                 });
 
-                if ((id.startsWith('kitsu:') || id.startsWith('mal:') || id.startsWith('tt') || id.startsWith('tmdb:') || id.startsWith('tvdb:')) && (animeUnityEnabled || animeSaturnEnabled || animeWorldEnabled)) {
-                    // === CACHE KEY CONSTRUCTION ===
-                    // Costruita dai valori NORMALIZZATI che vengono realmente passati ai provider.
-                    // Include TUTTI i campi che influenzano gli stream restituiti.
-                    // Usa SHA-256 per evitare collisioni tra configurazioni diverse.
-                    const tmdbKey = String(config.tmdbApiKey || process.env.TMDB_API_KEY || '').trim();
-                    const tvdbApiKey = String(config.tvdbApiKey || process.env.TVDB_API_KEY || '').trim();
-                    const tvdbPin = String(config.tvdbPin || process.env.TVDB_PIN || '').trim();
+                const allStreams: Stream[] = [];
+                let _providerConfigSig = '';
+                let providerFailure = false;
+
+                if (parsed) {
+                    // La chiave di cache si costruisce dai valori normalizzati che
+                    // arrivano davvero ai provider: è il digest SHA-256 a evitare
+                    // collisioni tra configurazioni diverse.
                     _providerConfigSig = providerConfigDigest({
                         type: normalizedType,
                         id,
@@ -458,15 +384,9 @@ export function createBuilder() {
                         tmdbApiKey: tmdbKey,
                         tvdbApiKey,
                         tvdbPin,
-                        animeunityEnabled: !!animeUnityEnabled,
-                        animesaturnEnabled: !!animeSaturnEnabled,
-                        animeworldEnabled: !!animeWorldEnabled,
-                        animeunityDirect: config.animeunityDirect,
-                        animeunityProxy: config.animeunityProxy,
-                        mappingVersion: getMappingVersion(),
+                        providers: providerEnabled,
                     });
 
-                    // Cache check before the expensive fan-out.
                     const _cachedStreams = _providerCacheGet(normalizedType, id, _providerConfigSig);
                     if (_cachedStreams) {
                         debug(2, 'Addon', 'provider cache hit', { type: normalizedType, id, streams: _cachedStreams.length });
@@ -477,51 +397,22 @@ export function createBuilder() {
                     }
                     debug(3, 'Addon', 'provider cache miss', { type: normalizedType, id });
 
-                    if (!tmdbKey && !warnedMissingTmdbKey) {
-                        warnedMissingTmdbKey = true;
-                        console.warn('[Config] TMDB_API_KEY missing: TMDB/IMDb mapping and title fallbacks are disabled (Kitsu/TVDB still work).');
-                    }
-
-                    const animeUnityConfig = {
-                        enabled: animeUnityEnabled,
-                        proxyUrl: easyProxyUrl,
-                        proxyPassword: easyProxyPassword,
-                        tmdbApiKey: tmdbKey,
-                        tvdbApiKey,
-                        tvdbPin,
-                        animeunityDirect: normalizeBool(config.animeunityDirect),
-                        animeunityProxy: normalizeBool(config.animeunityProxy),
-                    } as AnimeUnityConfig;
-                    const animeSaturnConfig = {
-                        enabled: animeSaturnEnabled,
-                        proxyUrl: easyProxyUrl,
-                        proxyPassword: easyProxyPassword,
-                        tmdbApiKey: tmdbKey,
-                        tvdbApiKey,
-                        tvdbPin
+                    const providerRequest: ProviderRequest = {
+                        id,
+                        provider: parsed.provider,
+                        providerId: parsed.providerId,
+                        season: parsed.season,
+                        episode: parsed.episode,
+                        isMovie: parsed.isMovie,
                     };
-                    const animeWorldConfig = {
-                        enabled: animeWorldEnabled,
-                        proxyUrl: easyProxyUrl,
-                        proxyPassword: easyProxyPassword,
-                        tmdbApiKey: tmdbKey,
-                        tvdbApiKey,
-                        tvdbPin
-                    };
-                    // Parsing stagione/episodio per IMDB/TMDB/TVDB/MAL
-                    const parsedRequest = parseRequestId(id);
-                    const seasonNumber: number | null = parsedRequest?.season ?? null;
-                    const episodeNumber: number | null = parsedRequest?.episode ?? null;
-                    const isMovie = parsedRequest?.isMovie ?? false;
                     const providerPromises: Promise<Stream[]>[] = [];
 
                     debug(2, 'Addon', 'provider fan-out', {
                         id,
-                        season: seasonNumber,
-                        episode: episodeNumber,
-                        isMovie,
+                        season: providerRequest.season,
+                        episode: providerRequest.episode,
+                        isMovie: providerRequest.isMovie,
                     });
-                    // Titolo/lingua/proxy/bingeGroup: logica pura in utils/streamTitle.ts
 
                     const runProvider = async (name: string, enabled: boolean, handler: () => Promise<{ streams: Stream[] }>, streamName: string, timeoutMs: number | null = PROVIDER_TIMEOUT_MS): Promise<Stream[]> => {
                         if (!enabled) {
@@ -539,7 +430,6 @@ export function createBuilder() {
                             let result: { streams: Stream[] } | undefined;
 
                             if (timeoutMs !== null && timeoutMs > 0) {
-                                // Provider con timeout personalizzato
                                 let timer: ReturnType<typeof setTimeout> | undefined;
                                 const timeoutPromise = new Promise<{ streams: Stream[] }>((_, reject) => {
                                     timer = setTimeout(() => {
@@ -555,7 +445,6 @@ export function createBuilder() {
                                     if (timer !== undefined) clearTimeout(timer);
                                 }
                             } else {
-                                // Provider senza timeout (comportamento attuale)
                                 result = await providerRequestStore.run(store, () => handler());
                             }
 
@@ -579,8 +468,7 @@ export function createBuilder() {
                             const message = (error as any)?.message || String(error);
                             const ms = Date.now() - startedAt;
                             // Un timeout è atteso e non merita uno stack: i campi sì,
-                            // sempre. Prima i campi utili stavano in un debug spento
-                            // e in produzione restava solo lo stack.
+                            // sempre.
                             if (/timeout after \d+ms/.test(message)) console.warn(`🚨 ${name} timeout (${ms}ms): ${message}`);
                             else console.error(`🚨 ${name} error (${ms}ms): ${message}`, error);
                         }
@@ -595,66 +483,62 @@ export function createBuilder() {
                     ): void => {
                         providerPromises.push(runProvider(name, enabled, handler, streamName, timeoutMs));
                     };
-                    // AnimeUnity
-                    scheduleProviderRun('AnimeUnity', animeUnityEnabled, async () =>
-                        dispatchRequest(new AnimeUnityProvider(animeUnityConfig), id, seasonNumber, episodeNumber, isMovie),
-                        providerLabel('animeunity'));
 
-                    // AnimeSaturn
-                    scheduleProviderRun('AnimeSaturn', animeSaturnEnabled, async () => {
-                        const { AnimeSaturnProvider } = await import('./providers/animesaturn-provider.js');
-                        return dispatchRequest(new AnimeSaturnProvider(animeSaturnConfig), id, seasonNumber, episodeNumber, isMovie);
-                    }, providerLabel('animesaturn'));
-
-                    // AnimeWorld
-                    scheduleProviderRun('AnimeWorld', animeWorldEnabled, async () => {
-                        const { AnimeWorldProvider } = await import('./providers/animeworld-provider.js');
-                        return dispatchRequest(new AnimeWorldProvider(animeWorldConfig), id, seasonNumber, episodeNumber, isMovie);
-                    }, providerLabel('animeworld'));
+                    for (const provider of PROVIDERS) {
+                        const { descriptor } = provider;
+                        const enabled = enabledBy(descriptor.envEnabled, (config as any)[descriptor.configKey]);
+                        const providerConfig: ProviderConfigBase = {
+                            enabled,
+                            proxyUrl: easyProxyUrl,
+                            proxyPassword: easyProxyPassword,
+                            tmdbApiKey: tmdbKey,
+                            tvdbApiKey,
+                            tvdbPin,
+                        };
+                        scheduleProviderRun(
+                            descriptor.id,
+                            enabled,
+                            () => dispatchProvider(provider, providerRequest, providerConfig),
+                            descriptor.label
+                        );
+                    }
 
                     // Si aspettano tutti: consegnare una lista tagliata toglie i
-                    // provider lenti, e su una serie mai vista sono 7-10 s.
-                    // L'attesa sta in stream.ts perché è il punto dove è già
-                    // passato il bug del budget di risposta.
+                    // provider lenti. L'attesa sta in stream.ts.
                     allStreams.push(...(await collectProviderStreams(providerPromises)));
-
                 }
 
-                // === ORDINAMENTO STREAM PER PRIORITÀ ===
-                // Applica ordinamento priorità (prima di ordinamento provider)
+                // === ORDINAMENTO STREAM ===
+                // Prima per titolo, poi per ordine dei provider: a parità di titolo
+                // vince l'ordine del registro.
                 try {
                     if (allStreams.length > 1) {
                         sortStreamsByPriority(allStreams);
-                        debug(3, 'Addon', `[StaticStreams] Stream ordinati per priorità: ${allStreams.length} totali`);
+                        debug(3, 'Addon', 'stream ordinati per titolo', { streams: allStreams.length });
                     }
                 } catch (sortErr) {
-                    debug(3, 'Addon', `[StaticStreams] Errore ordinamento:`, String((sortErr as any)?.message || sortErr));
+                    debug(3, 'Addon', 'Errore ordinamento titoli:', String((sortErr as any)?.message || sortErr));
                 }
-                // Global provider ordering - per serie/film
                 try {
-                    // Ordina per provider (movie/series mantengono ordinamento provider)
-                    {
-                        allStreams.sort((a, b) => providerRank((a.name || a.title || '').toString()) - providerRank((b.name || b.title || '').toString()));
-                    }
+                    allStreams.sort((a, b) => providerRank((a.name || a.title || '').toString()) - providerRank((b.name || b.title || '').toString()));
                 } catch {
-                    // Fallback to unsorted streams if provider sorting fails
+                    // Lista non ordinata: non cambia l'esito.
                 }
 
                 // Una riga per richiesta, sempre: senza, "non vedo stream per X"
                 // non lascia traccia né dell'arrivo né dell'esito.
                 console.log(`[stream] ${normalizedType}/${id} → ${allStreams.length} stream in ${Date.now() - requestStarted}ms`);
                 // Zero stream con un cooldown attivo non è "titolo assente": va detto,
-                // altrimenti l'operatore cerca un problema di matching che non c'è.
+                // altrimenti l'operatore cerca un problema di risoluzione che non c'è.
                 if (allStreams.length === 0) {
                     const cooling = cooldownSnapshot();
                     if (cooling.length) {
                         console.warn(`[stream] nessuno stream e ${cooling.length} uscite in cooldown: ${cooling.map((c) => c.exitKey).join(', ')}`);
                     }
                 }
-                // Cache the fan-out result for repeat plays, but never when a
-                // provider failed or timed out: a partial list would hide it for
-                // 5 minutes.
-                if (!providerFailure && _providerConfigSig && (id.startsWith('tt') || id.startsWith('tmdb:') || id.startsWith('tvdb:') || id.startsWith('kitsu:') || id.startsWith('mal:'))) {
+                // Una lista parziale non va in cache: nasconderebbe il guasto per
+                // tutta la finestra.
+                if (!providerFailure && _providerConfigSig && parsed) {
                     _providerCacheSet(normalizedType, id, _providerConfigSig, allStreams);
                 }
                 return { streams: allStreams };
@@ -712,10 +596,7 @@ app.get('/status.json', (_req: Request, res: ExpressResponse) => {
             version: loadCustomConfig().version,
             uptimeMs: Math.round(process.uptime() * 1000),
         },
-        mapping: getMappingStatus(),
-        // Il catalogo ha la stessa soglia di "vecchio" del mapping: due pipeline,
-        // una sola idea di quando un file è da rifare.
-        catalog: getCatalogStatus(MAPPING_STALE_MS),
+        providers: PROVIDERS.map(p => p.descriptor.id),
         // Quale uscita è in pausa e fino a quando: senza, "siamo sotto WAF?"
         // si poteva solo dedurre da righe d'errore a livello 2.
         cooldown: cooldownSnapshot(),
@@ -735,24 +616,19 @@ app.use((req: Request, res: ExpressResponse, next: NextFunction) => {
     const configString = req.path.split('/')[1];
     debug(4, 'Addon', `Config segment length: ${configString ? configString.length : 0}`);
 
-    // Parse configuration from URL path segment once (before TV logic)
-    // FIX DEFINITIVO: NON scrivere MAI la config dell'utente nella cache globale!
-    // Ogni utente ha la sua config nel URL, non deve inquinare quella degli altri.
-    // La configurazione del server è separata da quella dell'utente.
+    // La config viaggia nel segmento di URL: qui si parsa una volta sola, senza
+    // scriverla in uno stato globale condiviso con gli altri utenti.
     if (configString && configString.length > 10 && !configString.startsWith('stream') && !configString.startsWith('meta') && !configString.startsWith('manifest')) {
         const parsedConfig = parseConfigFromArgs(configString);
         // VALIDAZIONE: Object.keys() su null/array/string/number causa crash
         if (!isValidConfigObject(parsedConfig)) {
             debug(3, 'Addon', `⚠️ Invalid config type in URL: ${typeof parsedConfig}, ignoring`);
-            // Continua con la richiesta senza config (default)
         } else if (Object.keys(parsedConfig).length > 0) {
             debug(3, 'Addon', '🔧 Found valid config in URL (NOT updating global cache - user-specific)');
-            // NON fare più merge della config utente in uno stato globale.
 
-            // ✅ FIX: Se la config era Base64, riscrivi l'URL con JSON per l'SDK Stremio
-            // L'SDK Stremio fa JSON.parse() diretto sul segmento, quindi dobbiamo dargli JSON valido
+            // L'SDK Stremio fa JSON.parse() diretto sul segmento: se la config era
+            // Base64, l'URL va riscritto con JSON perché l'SDK la legga.
             if (!configString.startsWith('{') && !configString.startsWith('%7B')) {
-                // Era Base64, riscrivi URL con JSON
                 const jsonConfig = JSON.stringify(parsedConfig);
                 const encodedJsonConfig = encodeURIComponent(jsonConfig);
                 const oldPath = req.path;
@@ -766,7 +642,6 @@ app.use((req: Request, res: ExpressResponse, next: NextFunction) => {
         }
     }
 
-    // ✅ Inizializza il router globale se non è ancora stato fatto
     if (!globalRouter) {
         console.log('🔧 Initializing global router...');
         globalBuilder = createBuilder();
@@ -775,11 +650,9 @@ app.use((req: Request, res: ExpressResponse, next: NextFunction) => {
         console.log('✅ Global router initialized');
     }
 
-    // USA SEMPRE il router globale
     globalRouter(req, res, next);
 });
 
-console.log(`✅ Addon active on port ${process.env.PORT || 7000}`);
 debug(1, 'Addon', 'debug level', DEBUG_LEVEL);
 
 // Landing page per configurazione web
@@ -793,7 +666,7 @@ app.get('/', (req: Request, res: ExpressResponse) => {
             forwardedProto: req.get('x-forwarded-proto'),
             protocol: req.protocol,
         });
-        void sendHtmlResponse(req, res, landingTemplate(manifest, process.env, publicBaseUrl, getMappingStatus()));
+        void sendHtmlResponse(req, res, landingTemplate(manifest, process.env, publicBaseUrl));
     } catch (e) {
         console.error('[Landing] error:', (e as any)?.message || e);
         res.status(500).send('Errore caricamento landing page');
@@ -801,22 +674,13 @@ app.get('/', (req: Request, res: ExpressResponse) => {
 });
 
 // Avvia il server Express solo se questo modulo è l'entry point. Importarlo da
-// un test non deve legare una porta né armare i timer: è la condizione per
-// poter provare il fan-out a comportamento invece che con una regex.
+// un test non deve legare una porta: è la condizione per provare il fan-out a
+// comportamento invece che con una regex.
 const isEntryPoint = Boolean(process.argv[1]) && pathToFileURL(process.argv[1]).href === import.meta.url;
 
-const PORT = parseInt(process.env.PORT || '7000', 10);
+const PORT = parseInt(process.env.PORT || '7010', 10);
 const server = isEntryPoint ? app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 HanY addon listening on http://0.0.0.0:${PORT}`);
-    // L'indice mapping (13 MB) si carica qui e non alla prima richiesta: dopo un
-    // refresh lo snapshot è nullo, e il primo utente pagherebbe parse + hash.
-    void getMappingVersion();
-    // Indice mapping remoto: parte dopo il listen, non blocca l'avvio.
-    void refreshMappingFromUrl();
-    setInterval(() => void refreshMappingFromUrl(), MAPPING_REFRESH_INTERVAL_MS).unref();
-    // Catalogo dei titoli (branch `data`): stesso schema, non blocca l'avvio.
-    void refreshCatalogFromUrl();
-    setInterval(() => void refreshCatalogFromUrl(), CATALOG_REFRESH_INTERVAL_MS).unref();
 }) : null;
 
 let isShuttingDown = false;

@@ -1,13 +1,13 @@
-## 🔗 Nuova normalizzazione
+## Modifiche
 
 | Campo | Valore |
 |-------|--------|
-| **MAL English name** | <!-- AUTO --> |
-| **AnimeSaturn name** | <!-- AUTO --> |
+| **Riepilogo** | <!-- COMPILA --> |
+| **Issue collegata** | <!-- #NUMERO --> |
 
 ### Checklist
-- [ ] Compilazione corretta secondo Issue
-- [ ] I test esistenti passano
-- [ ] Non rompe altre normalizzazioni
+- [ ] Modifica coerente con la Issue
+- [ ] `pnpm test` e `pnpm build` passano
+- [ ] Nessuna regressione sui provider esistenti
 
-_Questa PR è stata generata automaticamente dalla Issue #<!-- AUTO -->._
+_Riferimento alla Issue #<!-- AUTO -->._

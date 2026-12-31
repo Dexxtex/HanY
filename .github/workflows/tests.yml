@@ -1,11 +1,7 @@
 name: Tests
 
-# La suite gira su push e pull request: `catalog.yml` ha solo schedule e
-# dispatch, quindi senza questo workflow una regressione arriverebbe in
-# produzione e si vedrebbe la notte dopo.
-#
-# In CI girano i test tracciati (`tests/ops/`): il resto di `tests/` e'
-# gitignorato per scelta e resta locale.
+# La suite gira su push e pull request: una regressione arriva in produzione
+# solo dopo il gate dei test.
 on:
   push:
     branches: [main]

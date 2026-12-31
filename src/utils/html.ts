@@ -1,11 +1,9 @@
 /**
- * Decodifica delle entità HTML: una sola implementazione per i tre siti e per
- * il catalogo.
+ * Decodifica delle entità HTML: una sola implementazione per tutti i parser.
  *
  * Le entità numeriche si convertono **tutte**, non un elenco: i siti scrivono
  * `&#039;` con lo zero davanti, e un elenco fisso di `&#39;` lasciava il titolo
- * grezzo (`The World&#039;s Strongest Witch`). Il caso è già costato un bug su
- * AnimeSaturn ed era ancora aperto su AnimeUnity e sul catalogo.
+ * grezzo (`The World&#039;s Strongest Witch`).
  */
 export function decodeHtmlEntities(value: string | null | undefined): string {
   return String(value ?? '')

@@ -22,8 +22,7 @@ env:
   DOCKERHUB_IMAGE: lextutor/hany
 
 jobs:
-  # La suite di test non e' piu' versionata (`tests/` e' in .gitignore): il gate
-  # "immagine solo da test verdi" non puo' girare in CI. Resta locale: `pnpm test`.
+  # La suite gira in `tests.yml`; qui si costruisce solo l'immagine della release.
   build-and-push:
     runs-on: ubuntu-latest
     steps:

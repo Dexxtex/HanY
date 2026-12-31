@@ -1,5 +1,6 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import type { Manifest } from 'stremio-addon-sdk';
 
 /**
  * HanY — Cosmic editorial.
@@ -103,15 +104,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     max-width: 1420px;
     padding: 0 5vw;
     margin: auto;
-}
-
-.mapping-stale {
-    margin: 18px 0 0;
-    padding: 12px 16px;
-    border: 1px solid #f4788866;
-    border-left: 3px solid var(--coral);
-    background: #1b1020;
-    font: 12px/1.6 monospace;
 }
 
 .hero {
@@ -762,11 +754,7 @@ const CLIENT_SCRIPT = String.raw`
     var configuredBaseUrl = pageData.publicBaseUrl || '';
     var mode = 'direct';
     var manifestUrl = '';
-    var providers = [
-        ['animeunityEnabled', 'AnimeUnity'],
-        ['animesaturnEnabled', 'AnimeSaturn'],
-        ['animeworldEnabled', 'AnimeWorld']
-    ];
+    var providerFields = Array.isArray(pageData.providers) ? pageData.providers : [];
 
     function toBoolean(value, fallback) {
         if (value === undefined || value === null) {
@@ -801,11 +789,11 @@ const CLIENT_SCRIPT = String.raw`
     function buildConfig() {
         var config = {};
 
-        providers.forEach(function (provider) {
-            config[provider[0]] = getElement(provider[0]).checked;
-        });
-        ['animeunityDirect', 'animeunityProxy'].forEach(function (key) {
-            config[key] = key === 'animeunityDirect' ? mode === 'direct' : mode === 'proxy';
+        providerFields.forEach(function (field) {
+            var input = getElement(field.key);
+            if (input) {
+                config[field.key] = input.checked;
+            }
         });
         // Direct esplicito: vale per tutti i provider e ignora EasyProxy anche
         // quando il server lo espone via env.
@@ -828,13 +816,16 @@ const CLIENT_SCRIPT = String.raw`
     }
 
     function updatePage() {
-        var active = providers.filter(function (provider) {
-            return getElement(provider[0]).checked;
+        var active = providerFields.filter(function (field) {
+            var input = getElement(field.key);
+            return input && input.checked;
         });
 
-        getElement('providerCount').textContent = active.length + ' sorgenti selezionate';
-        getElement('sourcesSummary').textContent = active.map(function (provider) {
-            return provider[1];
+        getElement('providerCount').textContent = active.length + (active.length === 1
+            ? ' sorgente selezionata'
+            : ' sorgenti selezionate');
+        getElement('sourcesSummary').textContent = active.map(function (field) {
+            return field.label || field.key;
         }).join(' / ') || 'Nessuna';
 
         var configuredKeys = [];
@@ -851,7 +842,10 @@ const CLIENT_SCRIPT = String.raw`
         getElement('proxyFields').hidden = mode !== 'proxy';
 
         document.querySelectorAll('.source').forEach(function (card) {
-            card.classList.toggle('selected', card.querySelector('input').checked);
+            var input = card.querySelector('input');
+            if (input) {
+                card.classList.toggle('selected', input.checked);
+            }
         });
         document.querySelectorAll('[data-mode]').forEach(function (button) {
             var selected = button.getAttribute('data-mode') === mode;
@@ -901,8 +895,9 @@ const CLIENT_SCRIPT = String.raw`
     }
 
     function validateConfig() {
-        if (!providers.some(function (provider) {
-            return getElement(provider[0]).checked;
+        if (providerFields.length && !providerFields.some(function (field) {
+            var input = getElement(field.key);
+            return input && input.checked;
         })) {
             showMessage('Seleziona almeno una sorgente.', true);
             return false;
@@ -927,8 +922,9 @@ const CLIENT_SCRIPT = String.raw`
     function changeStep(number) {
         updatePage();
 
-        if (number === 2 && !providers.some(function (provider) {
-            return getElement(provider[0]).checked;
+        if (number === 2 && providerFields.length && !providerFields.some(function (field) {
+            var input = getElement(field.key);
+            return input && input.checked;
         })) {
             showMessage('Seleziona almeno una sorgente.', true);
             return;
@@ -959,8 +955,11 @@ const CLIENT_SCRIPT = String.raw`
     }
 
     function applyDefaults() {
-        providers.forEach(function (provider) {
-            getElement(provider[0]).checked = toBoolean(defaults[provider[0]], true);
+        providerFields.forEach(function (field) {
+            var input = getElement(field.key);
+            if (input) {
+                input.checked = toBoolean(defaults[field.key], true);
+            }
         });
         ['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'easyProxyUrl', 'easyProxyPassword'].forEach(function (key) {
             getElement(key).value = typeof defaults[key] === 'string' ? defaults[key] : '';
@@ -1108,42 +1107,51 @@ function serializeForScript(value: unknown): string {
         .replace(/\u2029/g, '\\u2029');
 }
 
-/**
- * Banner server-side per un indice vecchio. Solo testo derivato (data UTC e
- * giorni interi): il generatedAt grezzo non arriva mai all'HTML.
- */
-function staleBannerHtml(mappingStatus?: { generatedAt?: unknown; stale?: boolean } | null): string {
-    if (mappingStatus?.stale !== true || typeof mappingStatus.generatedAt !== 'string') return '';
-    const time = Date.parse(mappingStatus.generatedAt);
-    if (!Number.isFinite(time)) return '';
-    const days = Math.floor((Date.now() - time) / 86400000);
-    const date = escapeHtml(new Date(time).toISOString().slice(0, 10));
-    return '<div class="mapping-stale" data-mapping-stale="true" role="status">'
-        + `Indice anime non aggiornato: build del ${date} (${days} giorni fa).</div>`;
+// Nome leggibile di un provider: dal titolo della checkbox, altrimenti dalla chiave.
+function providerLabel(field: any): string {
+    const title = typeof field.title === 'string' ? field.title.trim() : '';
+    const fromTitle = title.replace(/^(?:enable|abilita|attiva)\s+/i, '').trim();
+    if (fromTitle) return fromTitle;
+    const key = typeof field.key === 'string' ? field.key.replace(/Enabled$/i, '') : '';
+    const words = key
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/[-_]+/g, ' ')
+        .trim();
+    return words ? words.charAt(0).toUpperCase() + words.slice(1) : key;
 }
 
-// Prefill only non-secret env vars. Secret fields (API keys, proxy password)
-// never get env values here: / is public and would leak them via view-source.
+// Le card mostrano le iniziali del provider come segno grafico.
+function providerInitials(label: string): string {
+    const words = label.split(/[\s_-]+/).filter(Boolean);
+    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase() + '.';
+    const single = words[0] || 'P';
+    return single.slice(0, 2).toUpperCase() + '.';
+}
+
+// Solo valori non segreti dalle env: la pagina è pubblica e chiavi o password
+// finirebbero nell'HTML, leggibili con "visualizza sorgente".
 const ENV_CONFIG_DEFAULTS: Record<string, string> = {
     EASYPROXY_URL: 'easyProxyUrl',
 };
 
 export function landingTemplate(
-    manifest: any,
-    env: Record<string, string | undefined> = process.env,
-    publicBaseUrl = '',
-    mappingStatus?: { generatedAt?: unknown; stale?: boolean } | null
+    manifest: Manifest,
+    env: NodeJS.ProcessEnv = process.env,
+    publicBaseUrl = ''
 ): string {
-    const staleBanner = staleBannerHtml(mappingStatus);
     const defaults: Record<string, unknown> = {};
     const fields = Array.isArray(manifest.config) ? manifest.config : [];
     const configKeys = new Set<string>();
+    const providerFields: { key: string; label: string }[] = [];
 
     fields.forEach((field: any) => {
-        if (typeof field.key !== 'string') return;
+        if (!field || typeof field.key !== 'string') return;
         configKeys.add(field.key);
         if (field.default !== undefined) {
             defaults[field.key] = field.default;
+        }
+        if (field.type === 'checkbox') {
+            providerFields.push({ key: field.key, label: providerLabel(field) });
         }
     });
 
@@ -1155,8 +1163,19 @@ export function landingTemplate(
     }
 
     const normalizedBaseUrl = String(publicBaseUrl || '').trim().replace(/\/+$/, '');
-    const pageData = serializeForScript({ defaults, publicBaseUrl: normalizedBaseUrl });
+    const pageData = serializeForScript({ defaults, publicBaseUrl: normalizedBaseUrl, providers: providerFields });
     const iconUrl = escapeHtml(HANY_ICON_URL);
+    const providerCards = providerFields.map(field => {
+        const label = escapeHtml(field.label);
+        const key = escapeHtml(field.key);
+        return `<label class="source selected">
+                                <input id="${key}" type="checkbox" checked aria-label="Abilita ${label}">
+                                <span class="initial">${escapeHtml(providerInitials(field.label))}</span>
+                                <strong>${label}</strong>
+                                <small>PROVIDER</small>
+                            </label>`;
+    }).join('\n                            ');
+    const providerCountText = `${providerFields.length} ${providerFields.length === 1 ? 'sorgente selezionata' : 'sorgenti selezionate'}`;
 
     return `<!DOCTYPE html>
 <html lang="it">
@@ -1171,14 +1190,13 @@ ${STYLESHEET}
     </head>
     <body>
         <div class="wrap">
-            ${staleBanner}
             <section class="hero">
                 <div class="hero-copy">
                     <h1>YOUR NEXT<br><em>UNIVERSE.</em></h1>
                     <p>
-                        Scegli le tue sorgenti anime, collega le chiavi ufficiali TMDB e TVDB
-                        e porta HanY su Stremio. Mapping split-cour, aired order e film:
-                        il prossimo arco narrativo comincia qui.
+                        Scegli i tuoi provider, collega le chiavi ufficiali TMDB e TVDB
+                        e porta HanY su Stremio. Film e serie TV, stagioni ed episodi:
+                        il prossimo titolo comincia qui.
                     </p>
                 </div>
                 <div class="hero-art">
@@ -1187,9 +1205,9 @@ ${STYLESHEET}
             </section>
 
             <div class="strip">
-                <span>AnimeUnity + AnimeSaturn + AnimeWorld</span>
-                <span class="fade">Mapping ufficiale TMDB · TVDB · Kitsu</span>
-                <span>Solo anime</span>
+                <span>Film e serie TV</span>
+                <span class="fade">TMDB · TVDB</span>
+                <span>Solo film e serie</span>
             </div>
 
             <div class="studio">
@@ -1219,39 +1237,24 @@ ${STYLESHEET}
                     <section class="pane active" data-pane="1">
                         <div class="pane-head">
                             <div>
-                                <h2>Scegli il tuo trio.</h2>
-                                <p>Una, due o tutte e tre. Sei tu a decidere.</p>
+                                <h2>Scegli i tuoi provider.</h2>
+                                <p>Uno, due o tutti. Sei tu a decidere.</p>
                             </div>
                             <span class="meta">01 — Sources</span>
                         </div>
 
-                        <div class="sources">
-                            <label class="source selected">
-                                <input id="animeunityEnabled" type="checkbox" checked aria-label="Abilita AnimeUnity">
-                                <span class="initial">AU.</span>
-                                <strong>AnimeUnity</strong>
-                                <small>DIRECT / PROXY</small>
-                            </label>
-                            <label class="source selected">
-                                <input id="animesaturnEnabled" type="checkbox" checked aria-label="Abilita AnimeSaturn">
-                                <span class="initial">AS.</span>
-                                <strong>AnimeSaturn</strong>
-                                <small>ANIME PROVIDER</small>
-                            </label>
-                            <label class="source selected">
-                                <input id="animeworldEnabled" type="checkbox" checked aria-label="Abilita AnimeWorld">
-                                <span class="initial">AW.</span>
-                                <strong>AnimeWorld</strong>
-                                <small>ANIME PROVIDER</small>
-                            </label>
-                        </div>
+                        ${providerFields.length
+                            ? `<div class="sources">
+                            ${providerCards}
+                        </div>`
+                            : '<p class="hint">Nessun provider configurato.</p>'}
 
                         <p class="hint">
-                            Disponibilità, qualità e alternative di riproduzione dipendono dai provider.
-                            Il mapping usa TMDB, TVDB e Kitsu: nessun dataset di terze parti.
+                            Disponibilità, qualità e alternative di riproduzione dipendono dai provider
+                            configurati. I metadati vengono da TMDB e TVDB: nessun dataset di terze parti.
                         </p>
                         <div class="actions">
-                            <span class="meta" id="providerCount">3 sorgenti selezionate</span>
+                            <span class="meta" id="providerCount">${escapeHtml(providerCountText)}</span>
                             <button class="btn blue" type="button" data-next="2">
                                 Configura le chiavi API ↗
                             </button>
@@ -1263,7 +1266,7 @@ ${STYLESHEET}
                         <div class="pane-head">
                             <div>
                                 <h2>Le chiavi del multiverso.</h2>
-                                <p>TMDB e TVDB per il mapping ufficiale. Kitsu è pubblico e non richiede chiavi.</p>
+                                <p>TMDB e TVDB per i metadati ufficiali di film e serie TV.</p>
                             </div>
                             <span class="meta">02 — API keys</span>
                         </div>
@@ -1300,7 +1303,7 @@ ${STYLESHEET}
                             </label>
 
                             <p class="hint">
-                                TMDB risolve IMDb/TMDB e i film; TVDB fornisce le stagioni in aired order.
+                                TMDB risolve IMDb e TMDB per i film; TVDB fornisce le stagioni delle serie TV.
                                 Se un campo resta vuoto, HanY usa la chiave del server quando disponibile.
                             </p>
                             <p class="hint">
@@ -1330,12 +1333,12 @@ ${STYLESHEET}
                             <button class="mode active" type="button" data-mode="direct" aria-pressed="true">
                                 <span class="letter">A / ESSENTIAL</span>
                                 <h3>Direct.</h3>
-                                <p>Tutti e tre i provider in diretta. Nessun proxy nel link.</p>
+                                <p>Tutti i provider in diretta. Nessun proxy nel link.</p>
                             </button>
                             <button class="mode" type="button" data-mode="proxy" aria-pressed="false">
                                 <span class="letter">B / YOUR SETUP</span>
                                 <h3>Con proxy.</h3>
-                                <p>Tutti e tre i provider via EasyProxy. Collega il tuo.</p>
+                                <p>Tutti i provider via EasyProxy. Collega il tuo.</p>
                             </button>
                         </div>
 
@@ -1361,8 +1364,8 @@ ${STYLESHEET}
                         </div>
 
                         <p class="hint">
-                            La scelta vale per AnimeUnity, AnimeSaturn e AnimeWorld insieme. La modalità
-                            proxy non verifica l’accessibilità del servizio.
+                            La scelta vale per tutti i provider. La modalità proxy non verifica
+                            l’accessibilità del servizio.
                         </p>
 
                         <div class="actions">
@@ -1400,7 +1403,7 @@ ${STYLESHEET}
                             </div>
                             <div class="pass-row">
                                 <span>Contenuti</span>
-                                <strong>Solo anime</strong>
+                                <strong>Film e serie TV</strong>
                             </div>
                             <div class="pass-row">
                                 <span>Server</span>
@@ -1434,6 +1437,7 @@ ${STYLESHEET}
             </div>
 
             <footer>
+                <span>Nessun contenuto è ospitato da HanY: gli stream arrivano dai provider configurati.</span>
                 <span>build ${escapeHtml(BUILD_STAMP)}</span>
                 <span class="badge">${escapeHtml(manifest.version || '')}</span>
             </footer>

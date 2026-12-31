@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 /**
- * Script build — sostituisce shx per evitare dipendenze vulnerabili.
- * Replica: mkdir -p + cp -r + cp file con Node.js nativo.
- * Usato da: pnpm run build
+ * Copia le risorse statiche in `dist/`. Usato da `pnpm run build`.
  */
 
 import fs from 'node:fs';
@@ -18,7 +16,7 @@ function mkdirp(dir) {
   fs.mkdirSync(dir, { recursive: true });
 }
 
-// cp -r src dist
+// cp -r
 function copyRecursive(src, dest) {
   const stats = fs.statSync(src);
   if (stats.isDirectory()) {
@@ -31,21 +29,9 @@ function copyRecursive(src, dest) {
   }
 }
 
-// Esecuzione
+// `config/` finisce in `dist/config`: la configurazione runtime si legge da lì.
 const distConfig = path.join(root, 'dist', 'config');
 mkdirp(distConfig);
 copyRecursive(path.join(root, 'config'), distConfig);
-
-// Anime mapping data (JSON) + optional overrides
-const mappingDataSrc = path.join(root, 'src', 'mapping', 'data');
-const mappingDataDest = path.join(root, 'dist', 'mapping', 'data');
-if (fs.existsSync(mappingDataSrc)) {
-  copyRecursive(mappingDataSrc, mappingDataDest);
-}
-const mappingOverrides = path.join(root, 'src', 'mapping', 'overrides.json');
-if (fs.existsSync(mappingOverrides)) {
-  mkdirp(path.join(root, 'dist', 'mapping'));
-  fs.copyFileSync(mappingOverrides, path.join(root, 'dist', 'mapping', 'overrides.json'));
-}
 
 console.log('✅ Build copy scripts completed');

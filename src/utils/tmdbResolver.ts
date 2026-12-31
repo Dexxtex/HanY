@@ -3,24 +3,22 @@ import { debug } from './logger.js';
 // --- TMDB Configuration ---
 const TMDB_API_BASE_URL = "https://api.themoviedb.org/3";
 
-// One IMDb click asks for the same /find from the gate, TVDB bridging and every
-// provider: keep the answer for an hour. Key includes the API key so two user
-// configs never share a result (an invalid key must not poison a valid one).
+// Un click IMDb chiede lo stesso /find a TVDB e a ogni provider: si tiene la
+// risposta per un'ora. La chiave include la API key così due config utente non
+// condividono un risultato (una chiave invalida non deve avvelenare quella valida).
 const TMDB_FIND_CACHE_TTL_MS = 60 * 60 * 1000;
 const TMDB_FIND_CACHE_MAX_ENTRIES = 500;
 
 /**
- * Quello che serve davvero di `/find`: l'id, il titolo ufficiale e se è anime.
- * Conservarli evita che il gate e i provider rifacciano `/tv/{id}` per gli
- * stessi dati (due richieste TMDB in più per ogni titolo).
+ * Quello che serve di `/find`: l'id e il titolo ufficiale. Conservarli evita
+ * che i provider rifacciano `/tv/{id}` per gli stessi dati.
  */
 export interface TmdbFindSummary {
   id: string;
   title: string;
-  isAnime: boolean;
 }
 
-const EMPTY_SUMMARY: TmdbFindSummary = { id: '', title: '', isAnime: false };
+const EMPTY_SUMMARY: TmdbFindSummary = { id: '', title: '' };
 
 const tmdbFindCache = new Map<string, { value: TmdbFindSummary; expires: number }>();
 const tmdbInFlight = new Map<string, Promise<TmdbFindSummary>>();
@@ -48,9 +46,6 @@ interface TmdbFindResult {
   id: number;
   title?: string;
   name?: string;
-  genre_ids?: number[];
-  origin_country?: string[];
-  original_language?: string;
 }
 
 interface TmdbFindResponse {
@@ -58,51 +53,19 @@ interface TmdbFindResponse {
   tv_results?: TmdbFindResult[];
 }
 
-/** Genere 16 = Animation. Origine giapponese: paese o lingua originale. */
-function looksAnimeResult(item: TmdbFindResult): boolean {
-  const animated = Array.isArray(item.genre_ids) && item.genre_ids.includes(16);
-  const japanese =
-    (Array.isArray(item.origin_country) && item.origin_country.includes('JP')) ||
-    item.original_language === 'ja';
-  return animated && japanese;
-}
-
-/**
- * Ensures playlist URLs have .m3u8 after numeric id: /playlist/12345 => /playlist/12345.m3u8
- */
-export function ensurePlaylistM3u8(raw: string): string {
-  try {
-    if (!raw.includes('/playlist/')) return raw;
-    const u = new URL(raw);
-    const parts = u.pathname.split('/');
-    const idx = parts.indexOf('playlist');
-    if (idx === -1 || idx === parts.length - 1) return raw;
-    const leaf = parts[idx + 1];
-    if (/\.m3u8$/i.test(leaf) || leaf.includes('.')) return raw;
-    parts[idx + 1] = leaf + '.m3u8';
-    u.pathname = parts.join('/');
-    return u.toString();
-  } catch { return raw; }
-}
-
-/**
- * Ottieni TMDB ID da IMDB ID usando l'API ufficiale TMDB.
- * @param imdbId - ID IMDB (es. "tt13207736")
- * @param tmdbApiKey - API Key TMDB
- * @param preferredType - Tipo preferito: 'movie' o 'tv'
- * @returns TMDB ID se trovato, altrimenti null
- */
 function summaryOf(item: TmdbFindResult, kind: 'movie' | 'tv'): TmdbFindSummary {
   return {
     id: item.id.toString(),
     title: String((kind === 'tv' ? item.name : item.title) || ''),
-    isAnime: looksAnimeResult(item),
   };
 }
 
 /**
- * `/find` in una sola richiesta: id, titolo ufficiale e se è anime. Il gate e i
- * provider leggono da qui invece di rifare `/tv/{id}` per gli stessi dati.
+ * `/find` in una sola richiesta: id e titolo ufficiale.
+ * @param imdbId - ID IMDB (es. "tt13207736")
+ * @param tmdbApiKey - API Key TMDB
+ * @param preferredType - Tipo preferito: 'movie' o 'tv'
+ * @returns il riassunto se trovato, altrimenti null
  */
 export async function getTmdbSummaryFromImdbId(
   imdbId: string,
