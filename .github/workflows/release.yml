@@ -135,6 +135,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           TAG: v${{ inputs.version }}
           PRERELEASE: ${{ steps.validate.outputs.prerelease }}
+          HAS_DOCKERHUB: ${{ secrets.DOCKERHUB != '' }}
         with:
           script: |
             const tag = process.env.TAG;
@@ -148,11 +149,13 @@ jobs:
             } catch (error) {
               if (error.status !== 404) throw error;
             }
+            const images = [`${ghcr}:${version}`];
+            if (process.env.HAS_DOCKERHUB === 'true') images.unshift(`lextutor/hany:${version}`);
             await github.rest.repos.createRelease({
               ...context.repo,
               tag_name: tag,
               name: tag,
-              body: `Immagine Docker: \`lextutor/hany:${version}\` / \`${ghcr}:${version}\`` + (prerelease ? ' (`beta`)' : ''),
+              body: `Immagine Docker: ${images.map((i) => '\`' + i + '\`').join(' / ')}` + (prerelease ? ' (`beta`)' : ''),
               generate_release_notes: true,
               draft: false,
               prerelease,
@@ -164,8 +167,7 @@ jobs:
           HAS_DOCKERHUB: ${{ secrets.DOCKERHUB != '' }}
           TAG: v${{ inputs.version }}
         run: |
-          if [ "$HAS_DOCKERHUB" = "true" ]; then
-            gh workflow run dockerhub.yml --ref "$TAG"
-          else
-            echo "::warning::Secret DOCKERHUB assente: immagine Docker non pubblicata. Aggiungilo e lancia dockerhub.yml sulla tag $TAG."
+          gh workflow run dockerhub.yml --ref "$TAG"
+          if [ "$HAS_DOCKERHUB" != "true" ]; then
+            echo "::warning::Secret DOCKERHUB assente: l'immagine va solo su GHCR (Docker Hub saltato)."
           fi

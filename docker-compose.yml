@@ -1,8 +1,12 @@
 services:
   hany:
     container_name: HanY
-    # Immagine pubblicata dalla CI su Docker Hub (amd64 + arm64).
-    image: lextutor/hany:latest
+    # Immagine pubblicata dalla CI su GHCR (amd64 + arm64); la beta segue il
+    # canale `beta`. Con `build` il compose compila in locale se l'immagine
+    # non c'è (Docker Hub si aggiunge col secret DOCKERHUB nel repo).
+    image: ghcr.io/dexxtex/hany:beta
+    build:
+      context: .
     # `ports` e il container devono ricevere lo stesso PORT: compose lo legge dal
     # `.env` o dalla shell, `env_file` no.
     ports:
