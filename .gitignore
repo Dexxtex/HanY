@@ -1,0 +1,85 @@
+# --- Dipendenze ---
+node_modules/
+pnpm-store/
+
+# --- Build e artefatti ---
+dist/
+*.tsbuildinfo
+coverage/
+.nyc_output/
+.cache/
+*.log
+server.log
+
+# --- Segreti e dati locali ---
+.env
+.env.*
+/data/
+.replay/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.pid
+*.tmp
+
+# --- Backup generati a runtime (update_domains.py) ---
+*.bak
+*.jsonbk
+
+# --- Test e script locali ---
+# La suite resta in locale: non e' versionata e non entra nell'immagine.
+# I test del resolver S0 restano tracciati: sono la regressione di un errore
+# gia' pagato (from arbitrario). Il resto di tests/ resta locale.
+/tests/*
+!/tests/ops/
+# Il setup lo carica `pnpm test` con --import: senza, il CI non parte.
+!/tests/setup.mjs
+test-provider*.ps1
+
+# --- IDE e sistema ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# --- Strumenti locali ---
+graphify-out/
+.graphifyignore
+PENDING_COMMITS.md
+
+# --- OpenCode: gli artefatti delle sessioni restano locali, gli agenti si versionano ---
+.opencode/orchestra/
+.opencode/*.json
+
+# --- Materiale di ricerca: resta locale, non va su GitHub ---
+# Misure sui tre siti, sonde e dump: servono a chi indaga, non al progetto.
+/sweep-blocks/
+/sweep-*/
+/scripts/research/
+/docs/provider-catalog-research.md
+# Trascrizioni e trascrizioni di analisi (yt-dlp, script ad hoc)
+*.vtt
+*.srt
+*.ass
+
+# --- Istruzioni e appunti dell'agente: locali, non del repo ---
+AGENTS.md
+DECISIONS.md
+# --- Conoscenza del repo: locale, contiene bug aperti e cose da non pubblicare ---
+/Conoscenza/
