@@ -97,12 +97,14 @@ jobs:
             ${{ env.DOCKERHUB_IMAGE }}
           tags: |
             type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
-            # Non c'è più la build su main: latest si muove con la release
-            # oppure con un run manuale esplicito, ma solo dal branch di default:
-            # un dispatch da un branch qualsiasi pubblicava quel codice come latest.
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) }}
+            # I prerelease (v0.1.0-beta.1) non aggiornano i tag stabili né latest:
+            # pubblicano la versione esatta e il canale `beta`.
+            type=semver,pattern={{major}}.{{minor}},enable=${{ !contains(github.ref_name, '-') }}
+            type=semver,pattern={{major}},enable=${{ !contains(github.ref_name, '-') }}
+            type=raw,value=beta,enable=${{ contains(github.ref_name, '-') }}
+            # latest si muove con una release stabile oppure con un run manuale
+            # dal branch di default; una beta non lo tocca.
+            type=raw,value=latest,enable=${{ (github.ref_type == 'tag' && !contains(github.ref_name, '-')) || (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch) }}
             type=sha,format=short
 
       - name: Build and push Docker image

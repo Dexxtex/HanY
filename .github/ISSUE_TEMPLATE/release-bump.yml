@@ -1,12 +1,12 @@
 name: Release bump
-description: Inserisci il numero versione (X.Y.Z) per pubblicare una nuova release
+description: Inserisci il numero versione (X.Y.Z o X.Y.Z-beta.N) per pubblicare una nuova release
 title: release-bump
 labels: [release]
 body:
   - type: markdown
     attributes:
       value: |
-        Compila la versione semantic (maior.minor.patch) che vuoi impostare (solo numero, es. 6.7.23).
+        Compila la versione semantic (major.minor.patch), con suffisso `-beta.N` per una prerelease (es. `0.1.0-beta.1`).
         Non modificare il titolo: verrà sovrascritto automaticamente.
         Il workflow aggiornerà automaticamente:
         - package.json
@@ -18,8 +18,8 @@ body:
     id: version
     attributes:
       label: Versione
-      description: "Inserisci la nuova versione (formato X.Y.23). [Version](https://github.com/Dexxtex/HanY/blob/main/package.json)"
-      placeholder: "Controlla il link sopra per la versione corrente"
+      description: "Inserisci la nuova versione (X.Y.Z oppure X.Y.Z-beta.N). [Version](https://github.com/Dexxtex/HanY/blob/main/package.json)"
+      placeholder: "es. 0.1.0-beta.1 o 0.1.0 (controlla il link sopra per la versione corrente)"
     validations:
       required: true
   - type: checkboxes
