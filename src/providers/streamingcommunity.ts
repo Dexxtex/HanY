@@ -16,6 +16,7 @@ import { createCaches, fetchResource, getProviderUrl, type ProviderCaches } from
 import { normalizeTitleKey, resolveTitleMeta, yearOf, type TitleMeta } from './core/media-meta.js';
 import { debug } from '../utils/logger.js';
 import { lookupTitle } from '../catalog/matcher.js';
+import { playlistFromEmbed, resolveVixsrcStream } from './core/vixsrc.js';
 
 const descriptor: ProviderDescriptor = {
   id: 'streamingcommunity',
@@ -125,79 +126,12 @@ async function findTitle(base: string, meta: TitleMeta, req: ProviderRequest): P
   return null;
 }
 
-/** Estrae la playlist M3U8 firmata dall'HTML dell'embed vixsrc. */
-export function playlistFromEmbed(html: string): string | null {
-  const start = html.indexOf('window.masterPlaylist');
-  if (start >= 0) {
-    const block = html.slice(start, start + 1200);
-    const url = block.match(/url:\s*['"]([^'"]+)['"]/);
-    if (url) {
-      const params = new URLSearchParams();
-      const token = block.match(/['"]token['"]:\s*['"]([^'"]*)['"]/);
-      const expires = block.match(/['"]expires['"]:\s*['"]([^'"]*)['"]/);
-      const asn = block.match(/['"]asn['"]:\s*['"]([^'"]*)['"]/);
-      if (token) params.set('token', token[1]);
-      if (expires) params.set('expires', expires[1]);
-      if (asn) params.set('asn', asn[1]);
-      const query = params.toString();
-      return query ? `${url[1]}?${query}` : url[1];
-    }
-  }
-  const streamsMatch = html.match(/window\.streams\s*=\s*(\[[\s\S]*?\])\s*;/);
-  if (streamsMatch) {
-    try {
-      const list = JSON.parse(streamsMatch[1]);
-      const pick = Array.isArray(list) ? list.find((s: any) => s?.active) || list[0] : null;
-      if (pick && typeof pick.url === 'string' && pick.url) return pick.url;
-    } catch {
-      /* HTML inatteso: nessuno stream */
-    }
-  }
-  return null;
-}
+export { playlistFromEmbed };
 
 function detailVideoId(detail: ScDetail): string {
   const tmdbId = Number(detail.tmdb_id);
   if (Number.isInteger(tmdbId) && tmdbId > 0) return String(tmdbId);
   return typeof detail.imdb_id === 'string' && /^tt\d{7,12}$/.test(detail.imdb_id) ? detail.imdb_id : '';
-}
-
-async function resolveVixsrcById(
-  vixBase: string,
-  videoId: string,
-  isMovie: boolean,
-  season: number | null,
-  episode: number | null
-): Promise<string | null> {
-  if (!videoId) return null;
-  const headers = { referer: `${vixBase}/`, origin: vixBase };
-  let apiUrl: string;
-  if (isMovie) {
-    apiUrl = `${vixBase}/api/movie/${encodeURIComponent(videoId)}?autoplay=true&lang=it`;
-  } else {
-    if (season == null || episode == null) return null;
-    apiUrl = `${vixBase}/api/tv/${encodeURIComponent(videoId)}/${season}/${episode}?autoplay=true&lang=it`;
-  }
-  const payload = await fetchResource(apiUrl, caches, {
-    as: 'json',
-    ttlMs: TTL.play,
-    timeoutMs: API_TIMEOUT_MS,
-    proxyProvider: PROXY_KEY,
-    headers,
-  });
-  const src = typeof payload?.src === 'string' ? payload.src : '';
-  if (!src) return null;
-  const embedUrl = src.startsWith('http') ? src : `${vixBase}${src.startsWith('/') ? '' : '/'}${src}`;
-  const html = await fetchResource(embedUrl, caches, {
-    ttlMs: TTL.play,
-    timeoutMs: API_TIMEOUT_MS,
-    proxyProvider: PROXY_KEY,
-    headers: { ...headers, accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
-  });
-  if (typeof html !== 'string') return null;
-  const playlist = playlistFromEmbed(html);
-  if (!playlist) return null;
-  return playlist.startsWith('/') ? `${vixBase}${playlist}` : playlist;
 }
 
 function streamsFor(
@@ -247,7 +181,7 @@ export class StreamingCommunityProvider implements StreamProvider {
         const directId = req.provider === 'imdb' || req.provider === 'tmdb' ? req.providerId : '';
         if (directId) {
           try {
-            const url = await resolveVixsrcById(vixBase, directId, req.isMovie, req.season, req.episode);
+            const url = await resolveVixsrcStream(vixBase, directId, req.isMovie, req.season, req.episode, PROXY_KEY);
             if (url) return streamsFor(cached.name, url, vixBase, req, 'catalog');
           } catch (error) {
             const message = String((error as any)?.message || error);
@@ -267,7 +201,7 @@ export class StreamingCommunityProvider implements StreamProvider {
           return { streams: [] };
         }
       }
-      const url = await resolveVixsrcById(vixBase, detailVideoId(detail), req.isMovie, req.season, req.episode);
+      const url = await resolveVixsrcStream(vixBase, detailVideoId(detail), req.isMovie, req.season, req.episode, PROXY_KEY);
       if (!url) return { streams: [] };
       return streamsFor(detail.name, url, vixBase, req, 'live');
     } catch (error) {

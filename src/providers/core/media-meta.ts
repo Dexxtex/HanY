@@ -10,6 +10,8 @@ export interface TitleMeta {
   name: string;
   originalName?: string;
   year?: string;
+  /** TMDB id quando la risoluzione lo conosce (find IMDb, id TMDB, TVDB remoteIds). */
+  tmdbId?: string;
 }
 
 const caches: ProviderCaches = createCaches();
@@ -39,10 +41,12 @@ function metaFromTmdbItem(item: any, kind: 'movie' | 'tv'): TitleMeta | null {
   const originalName = String(kind === 'tv' ? item?.original_name || '' : item?.original_title || '').trim();
   const year = yearOf(kind === 'tv' ? item?.first_air_date : item?.release_date);
   if (!name && !originalName) return null;
+  const tmdbId = Number.isInteger(Number(item?.id)) && Number(item?.id) > 0 ? String(item.id) : undefined;
   return {
     name: name || originalName,
     originalName: originalName && originalName !== name ? originalName : undefined,
     year,
+    tmdbId,
   };
 }
 
@@ -79,7 +83,10 @@ async function tmdbMetaById(
     timeoutMs: TIMEOUT_MS,
     proxyProvider,
   });
-  return data ? metaFromTmdbItem(data, kind) : null;
+  if (!data) return null;
+  const meta = metaFromTmdbItem(data, kind);
+  if (meta && !meta.tmdbId) meta.tmdbId = String(id);
+  return meta;
 }
 
 let tvdbTokenCache: { token: string; key: string; expires: number } | null = null;
@@ -126,7 +133,16 @@ async function tvdbMeta(
   const item = data?.data;
   const name = String(item?.name || '').trim();
   if (!name) return null;
-  return { name, year: item?.year ? String(item.year) : undefined };
+  let tmdbId: string | undefined;
+  for (const remote of Array.isArray(item?.remoteIds) ? item.remoteIds : []) {
+    const source = String(remote?.sourceName || remote?.type || '').toLowerCase();
+    const value = String(remote?.id ?? '');
+    if (/^\d+$/.test(value) && /(moviedb|tmdb)/.test(source)) {
+      tmdbId = value;
+      break;
+    }
+  }
+  return { name, year: item?.year ? String(item.year) : undefined, tmdbId };
 }
 
 /** Titolo e anno del contenuto richiesto, risolti da TMDB o TVDB. */

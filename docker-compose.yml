@@ -39,6 +39,7 @@ services:
 
       # --- provider ---
       STREAMINGCOMMUNITY_ENABLED: ${STREAMINGCOMMUNITY_ENABLED:-true}
+      GUARDASERIE_ENABLED: ${GUARDASERIE_ENABLED:-true}
       # Richieste al secondo per host (max 8).
       HOST_MAX_RPS: ${HOST_MAX_RPS:-2}
 
