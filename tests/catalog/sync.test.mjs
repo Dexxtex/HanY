@@ -31,6 +31,14 @@ let fullPages = [[A, B], [C]];
 let statusOverride = 0;
 let requests = 0;
 
+function dataset() {
+  return { all: createdPages.flat(), created: createdPages, full: fullPages };
+}
+
+function yearOf(entry) {
+  return String(entry.last_air_date || '').slice(0, 4);
+}
+
 const server = http.createServer((req, res) => {
   requests += 1;
   if (statusOverride) {
@@ -43,12 +51,30 @@ const server = http.createServer((req, res) => {
     return;
   }
   const page = Number(url.searchParams.get('page') || '1');
-  const pages = url.searchParams.get('sort') === 'created_at' ? createdPages : fullPages;
+  const sort = url.searchParams.get('sort');
+  const type = url.searchParams.get('type');
+  const year = url.searchParams.get('year');
+  const score = url.searchParams.get('score');
+  const data = dataset();
+  let list;
+  if (type || year || score) {
+    list = data.all.filter((entry) => {
+      if (type && entry.type !== type) return false;
+      if (year && yearOf(entry) !== year) return false;
+      if (score && Math.floor(Number(entry.score)) !== Number(score)) return false;
+      return true;
+    });
+  } else {
+    list = (sort === 'created_at' ? data.created : data.full).flat();
+  }
+  // 2 per pagina su created_at: così il delta attraversa più pagine.
+  const pageSize = sort === 'created_at' ? 2 : 60;
+  const slice = list.slice((page - 1) * pageSize, page * pageSize);
   const body = {
-    titles: pages[page - 1] || [],
+    titles: slice,
     page,
-    totalCount: pages.flat().length,
-    hasMore: page < pages.length,
+    totalCount: list.length,
+    hasMore: page * pageSize < list.length,
     originRevision: revision,
   };
   res.writeHead(200, { 'content-type': 'application/json', 'x-catalog-origin-revision': revision });
@@ -73,8 +99,9 @@ after(() => {
 });
 
 const quiet = () => {};
+const YEARS = ['2024', '2023', '2022', '2021'];
 const run = (options = {}) =>
-  runSync({ baseUrl, intervalMs: 0, outDir: dir, log: quiet, ...options });
+  runSync({ baseUrl, intervalMs: 0, outDir: dir, log: quiet, years: YEARS, ...options });
 
 test('compactEntry tiene solo i campi utili e normalizza i tipi', () => {
   assert.deepEqual(compactEntry(raw(3, 'Gamma', 'tv')), {
@@ -118,7 +145,7 @@ test('crawl completo senza catalogo precedente', async () => {
   assert.equal(result.changed, true);
   assert.equal(result.mode, 'full');
   assert.equal(result.entries, 3);
-  assert.equal(result.requests, 3, 'pagina 1 created_at per la revisione + pagine 1 e 2 dell\'archivio');
+  assert.equal(result.requests, 9, 'pagina 1 created_at per la revisione + 4 bucket per tipo');
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'catalogs.json'), 'utf8'));
   assert.equal(file.version, 1);
   assert.equal(file.originRevision, 'rev-1');

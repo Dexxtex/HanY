@@ -27,6 +27,14 @@ const UA =
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Bucket `year` accettati dall'API: anni 2001+ e decenni 2000..1910. */
+export function defaultYearFilters(nowYear = new Date().getUTCFullYear()) {
+  const years = [];
+  for (let year = nowYear; year >= 2001; year--) years.push(String(year));
+  for (let year = 2000; year >= 1910; year -= 10) years.push(String(year));
+  return years;
+}
+
 /** Voce minima e stabile: solo i campi che servono al match/validazione. */
 export function compactEntry(raw) {
   if (!raw || raw.id == null || !raw.name || !raw.slug) return null;
@@ -132,18 +140,37 @@ export async function runSync(options = {}) {
     return res;
   };
 
-  const fetchPage = async (page, sort) => {
+  const fetchPageWith = async (params, page) => {
     const url = new URL('/api/catalog', baseUrl);
     url.searchParams.set('mode', 'archive');
     url.searchParams.set('page', String(page));
-    if (sort) url.searchParams.set('sort', sort);
+    for (const [key, value] of Object.entries(params || {})) {
+      if (value !== undefined && value !== '') url.searchParams.set(key, value);
+    }
     const res = await request(url.href);
     const body = await res.json();
     return {
       entries: entriesFromBody(body),
       revision: String(body?.originRevision || res.headers.get('x-catalog-origin-revision') || ''),
       hasMore: body?.hasMore !== false && (Array.isArray(body?.titles) ? body.titles.length > 0 : false),
+      totalCount: Number(body?.totalCount) || 0,
     };
+  };
+  const fetchPage = (page, sort) => fetchPageWith(sort ? { sort } : {}, page);
+
+  // Una query è tagliata dal server a 1000 risultati (17 pagine da 60): le
+  // partizioni devono restare sotto quel tetto.
+  const fetchWholePartition = async (params, firstResult) => {
+    const first = firstResult || (await fetchPageWith(params, 1));
+    const collected = [...first.entries];
+    const total = first.totalCount;
+    const pages = Math.min(FULL_MAX_PAGES, Math.max(1, Math.ceil(total / 60)));
+    for (let page = 2; page <= pages && collected.length < total; page++) {
+      const next = await fetchPageWith(params, page);
+      if (!next.entries.length) break;
+      collected.push(...next.entries);
+    }
+    return collected;
   };
 
   // Prima pagina (dal più recente): dà la revisione corrente.
@@ -186,21 +213,43 @@ export async function runSync(options = {}) {
   }
   if (!entries) {
     mode = 'full';
-    // Il crawl completo usa la sequenza di default (senza sort): la pagina 1
-    // letta con created_at non è la stessa sequenza.
-    let page = 1;
-    const firstDefault = await fetchPage(1);
-    const collected = [...firstDefault.entries];
-    let hasMore = firstDefault.hasMore;
-    while (hasMore && page < maxPagesCap) {
-      page += 1;
-      const next = await fetchPage(page);
-      collected.push(...next.entries);
-      hasMore = next.hasMore;
-      if (page % 50 === 0) log(`crawl completo: pagina ${page}, ${collected.length} voci`);
+    const years = options.years || defaultYearFilters();
+    const collected = [];
+    let bucketsDone = 0;
+    for (const type of ['movie', 'tv']) {
+      for (const year of years) {
+        const firstBucket = await fetchPageWith({ type, year }, 1);
+        const total = firstBucket.totalCount;
+        bucketsDone += 1;
+        if (!total) continue;
+        if (total <= 1000) {
+          collected.push(...(await fetchWholePartition({ type, year }, firstBucket)));
+        } else {
+          // Bucket oltre il tetto dell'API: si divide per voto (1-10) e si
+          // pretende che la somma copra esattamente il totale del bucket.
+          let sum = 0;
+          for (let score = 1; score <= 10; score++) {
+            const firstScore = await fetchPageWith({ type, year, score: String(score) }, 1);
+            sum += firstScore.totalCount;
+            if (firstScore.totalCount > 0) {
+              collected.push(
+                ...(await fetchWholePartition({ type, year, score: String(score) }, firstScore))
+              );
+            }
+          }
+          if (sum !== total) {
+            throw new Error(`partizione incompleta ${type} ${year}: score ${sum}/${total}`);
+          }
+        }
+        if (bucketsDone % 12 === 0) log(`crawl completo: ${bucketsDone} bucket, ${collected.length} voci lette`);
+      }
     }
     entries = mergeEntries([], collected);
-    log(`crawl completo: ${entries.length} voci in ${page} pagine`);
+    const globalTotal = Number(first.totalCount) || 0;
+    if (globalTotal && entries.length < globalTotal) {
+      throw new Error(`catalogo incompleto: ${entries.length}/${globalTotal} voci`);
+    }
+    log(`crawl completo: ${entries.length} voci da ${years.length * 2} bucket`);
   }
 
   const entriesJson = JSON.stringify(entries);
