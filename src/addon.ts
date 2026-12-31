@@ -52,7 +52,7 @@ function sortStreamsByPriority(streams: { url?: string; title?: string }[]): voi
 
 const baseManifest: Manifest = {
     id: "org.stremio.hany",
-    version: "0.1.0",
+    version: "0.1.0-beta.1",
     name: "HanY",
     description: "HanY - addon per film e serie TV",
     types: ["movie", "series"],
