@@ -15,6 +15,7 @@ import type {
 import { createCaches, fetchResource, getProviderUrl, type ProviderCaches } from './core/index.js';
 import { normalizeTitleKey, resolveTitleMeta, type TitleMeta } from './core/media-meta.js';
 import { resolveVixsrcStream } from './core/vixsrc.js';
+import { lookupById } from '../catalog/matcher.js';
 import { decodeHtmlEntities } from '../utils/html.js';
 import { debug } from '../utils/logger.js';
 
@@ -108,25 +109,38 @@ export class GuardaserieProvider implements StreamProvider {
       const meta = await resolveTitleMeta(req, config, PROXY_KEY);
       if (!meta) return { streams: [] };
 
-      const queries = [
-        ...new Set([meta.name, meta.originalName].map((q) => String(q || '').trim()).filter(Boolean)),
-      ];
-      let card: GuardaserieCard | null = null;
-      for (const query of queries) {
-        card = pickCard(await searchGuardaserie(base, query), meta);
-        if (card) break;
+      // Catalogo: l'id è il TMDB id della serie (dall'URL della sitemap). Se la
+      // serie è in catalogo si salta la ricerca sul sito.
+      let tmdbId = '';
+      let cardTitle = meta.name || '';
+      const catalogHit = meta.tmdbId ? lookupById('guardaserie', meta.tmdbId) : null;
+      if (catalogHit) {
+        tmdbId = String(catalogHit.id);
+        cardTitle = meta.name || catalogHit.name;
+      } else {
+        const queries = [
+          ...new Set([meta.name, meta.originalName].map((q) => String(q || '').trim()).filter(Boolean)),
+        ];
+        let card: GuardaserieCard | null = null;
+        for (const query of queries) {
+          card = pickCard(await searchGuardaserie(base, query), meta);
+          if (card) break;
+        }
+        if (!card) return { streams: [] };
+        tmdbId = card.tmdbId;
+        cardTitle = card.title;
       }
-      if (!card) return { streams: [] };
 
-      const url = await resolveVixsrcStream(vixBase, card.tmdbId, false, req.season, req.episode, PROXY_KEY);
+      const url = await resolveVixsrcStream(vixBase, tmdbId, false, req.season, req.episode, PROXY_KEY);
       if (!url) return { streams: [] };
 
-      const name = meta.name || card.title;
+      const name = meta.name || cardTitle;
       debug(2, 'Guardaserie', 'stream pronto', {
         name,
-        tmdbId: card.tmdbId,
+        tmdbId,
         season: req.season,
         episode: req.episode,
+        source: catalogHit ? 'catalog' : 'search',
       });
       return {
         streams: [

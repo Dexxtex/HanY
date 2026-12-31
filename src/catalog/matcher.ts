@@ -17,9 +17,10 @@ interface CatalogState {
   generatedAt: string | null;
   loadedAt: number;
   indexes: Map<CatalogSite, Map<string, CatalogEntry[]>>;
+  byId: Map<CatalogSite, Map<number, CatalogEntry>>;
 }
 
-const emptyState = (): CatalogState => ({ file: null, generatedAt: null, loadedAt: 0, indexes: new Map() });
+const emptyState = (): CatalogState => ({ file: null, generatedAt: null, loadedAt: 0, indexes: new Map(), byId: new Map() });
 let state: CatalogState = emptyState();
 let triedDiskLoad = false;
 
@@ -52,14 +53,22 @@ function buildIndex(entries: CatalogEntry[]): Map<string, CatalogEntry[]> {
 
 function stateFromFile(file: CatalogFile): CatalogState {
   const indexes = new Map<CatalogSite, Map<string, CatalogEntry[]>>();
+  const byId = new Map<CatalogSite, Map<number, CatalogEntry>>();
   for (const [site, entries] of Object.entries(file.sites || {})) {
-    if (Array.isArray(entries)) indexes.set(site as CatalogSite, buildIndex(entries));
+    if (!Array.isArray(entries)) continue;
+    indexes.set(site as CatalogSite, buildIndex(entries));
+    const idMap = new Map<number, CatalogEntry>();
+    for (const entry of entries) {
+      if (entry && entry.id != null) idMap.set(Number(entry.id), entry);
+    }
+    byId.set(site as CatalogSite, idMap);
   }
   return {
     file,
     generatedAt: typeof file.generatedAt === 'string' ? file.generatedAt : null,
     loadedAt: Date.now(),
     indexes,
+    byId,
   };
 }
 
@@ -147,6 +156,15 @@ export function lookupTitle(
     return a.id - b.id;
   });
   return filtered[0] || null;
+}
+
+/** Voce per id esatto (Guardaserie: l'id è il TMDB id della serie). */
+export function lookupById(site: CatalogSite, id: string | number): CatalogEntry | null {
+  const file = ensureLoaded();
+  if (!file) return null;
+  const numeric = Number(id);
+  if (!Number.isInteger(numeric) || numeric <= 0) return null;
+  return state.byId.get(site)?.get(numeric) || null;
 }
 
 export interface CatalogStatus {
