@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 // processo separato perché le costanti della cache si leggono all'import.
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const addonEntry = path.join(root, 'dist', 'addon.js');
+const pkgVersion = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;
 
 const SECRET_TMDB = 'tmdb-secret-123';
 const SECRET_TVDB = 'tvdb-secret-456';
