@@ -1,0 +1,67 @@
+name: Catalog
+
+# Catalogo offline di StreamingCommunity sul branch orfano `data`.
+# Giornaliero: se `originRevision` non cambia, non scende nulla; se cambia fa il
+# delta (pagine sort=created_at) e unisce alle voci esistenti. La domenica (o a
+# mano con `full`) rifà il crawl completo per allineare modifiche/rimozioni.
+on:
+  schedule:
+    - cron: '37 18 * * *'
+  workflow_dispatch:
+    inputs:
+      full:
+        description: 'Crawl completo (ignora il delta)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: catalog
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Sync catalog
+        id: sync
+        env:
+          CATALOG_OUT_DIR: data
+          CATALOG_PREVIOUS_URL: https://raw.githubusercontent.com/${{ github.repository }}/data/catalogs.json
+          CATALOG_INTERVAL_MS: '1000'
+          MANUAL_FULL: ${{ inputs.full }}
+        run: |
+          set -euo pipefail
+          ARGS=""
+          if [ "$MANUAL_FULL" = "true" ] || [ "$(date -u +%u)" = "7" ]; then
+            ARGS="--full"
+          fi
+          node scripts/sync/sync-catalog.mjs $ARGS
+
+      - name: Publish data branch
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p publish
+          cp data/catalogs.json publish/catalogs.json
+          date -u +%Y-%m-%dT%H:%M:%SZ > publish/last-sync.txt
+          cd publish
+          git init -q -b data
+          git add catalogs.json last-sync.txt
+          git -c user.name=github-actions -c user.email=github-actions@users.noreply.github.com \
+            commit -q -m "catalog: $(date -u +%Y-%m-%d)"
+          git push -f "https://x-access-token:${TOKEN}@github.com/${REPOSITORY}.git" data

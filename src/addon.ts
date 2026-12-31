@@ -35,6 +35,8 @@ import { unifyStreams, providerRank } from './utils/streamTitle.js';
 import { sendHtmlResponse } from './utils/http.js';
 import { detectPublicBaseUrl, withInstanceAssets } from './utils/public-url.js';
 import { hasConfigSegment, withoutConfigHints } from './utils/manifest.js';
+import { CATALOG_REFRESH_INTERVAL_MS, refreshCatalogFromUrl } from './catalog/remote.js';
+import { getCatalogStatus, loadCatalogFromDisk } from './catalog/matcher.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -597,6 +599,7 @@ app.get('/status.json', (_req: Request, res: ExpressResponse) => {
             uptimeMs: Math.round(process.uptime() * 1000),
         },
         providers: PROVIDERS.map(p => p.descriptor.id),
+        catalog: getCatalogStatus(),
         // Quale uscita è in pausa e fino a quando: senza, "siamo sotto WAF?"
         // si poteva solo dedurre da righe d'errore a livello 2.
         cooldown: cooldownSnapshot(),
@@ -681,6 +684,11 @@ const isEntryPoint = Boolean(process.argv[1]) && pathToFileURL(process.argv[1]).
 const PORT = parseInt(process.env.PORT || '7010', 10);
 const server = isEntryPoint ? app.listen(PORT, '0.0.0.0', () => {
     console.log(`🚀 HanY addon listening on http://0.0.0.0:${PORT}`);
+    // Catalogo offline: subito la copia su disco (se c'è), poi refresh in
+    // background e ogni 6 h (ETag: un download al giorno).
+    loadCatalogFromDisk();
+    void refreshCatalogFromUrl();
+    setInterval(() => void refreshCatalogFromUrl(), CATALOG_REFRESH_INTERVAL_MS).unref();
 }) : null;
 
 let isShuttingDown = false;

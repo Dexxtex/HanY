@@ -15,6 +15,7 @@ import type {
 import { createCaches, fetchResource, getProviderUrl, type ProviderCaches } from './core/index.js';
 import { normalizeTitleKey, resolveTitleMeta, yearOf, type TitleMeta } from './core/media-meta.js';
 import { debug } from '../utils/logger.js';
+import { lookupTitle } from '../catalog/matcher.js';
 
 const descriptor: ProviderDescriptor = {
   id: 'streamingcommunity',
@@ -155,19 +156,27 @@ export function playlistFromEmbed(html: string): string | null {
   return null;
 }
 
-async function resolveVixsrc(vixBase: string, detail: ScDetail, req: ProviderRequest): Promise<string | null> {
+function detailVideoId(detail: ScDetail): string {
   const tmdbId = Number(detail.tmdb_id);
-  const imdbId = typeof detail.imdb_id === 'string' && /^tt\d{7,12}$/.test(detail.imdb_id) ? detail.imdb_id : '';
-  const videoId = Number.isInteger(tmdbId) && tmdbId > 0 ? String(tmdbId) : imdbId;
-  if (!videoId) return null;
+  if (Number.isInteger(tmdbId) && tmdbId > 0) return String(tmdbId);
+  return typeof detail.imdb_id === 'string' && /^tt\d{7,12}$/.test(detail.imdb_id) ? detail.imdb_id : '';
+}
 
+async function resolveVixsrcById(
+  vixBase: string,
+  videoId: string,
+  isMovie: boolean,
+  season: number | null,
+  episode: number | null
+): Promise<string | null> {
+  if (!videoId) return null;
   const headers = { referer: `${vixBase}/`, origin: vixBase };
   let apiUrl: string;
-  if (detail.type === 'movie' || req.isMovie) {
+  if (isMovie) {
     apiUrl = `${vixBase}/api/movie/${encodeURIComponent(videoId)}?autoplay=true&lang=it`;
   } else {
-    if (req.season == null || req.episode == null) return null;
-    apiUrl = `${vixBase}/api/tv/${encodeURIComponent(videoId)}/${req.season}/${req.episode}?autoplay=true&lang=it`;
+    if (season == null || episode == null) return null;
+    apiUrl = `${vixBase}/api/tv/${encodeURIComponent(videoId)}/${season}/${episode}?autoplay=true&lang=it`;
   }
   const payload = await fetchResource(apiUrl, caches, {
     as: 'json',
@@ -191,6 +200,29 @@ async function resolveVixsrc(vixBase: string, detail: ScDetail, req: ProviderReq
   return playlist.startsWith('/') ? `${vixBase}${playlist}` : playlist;
 }
 
+function streamsFor(
+  name: string,
+  url: string,
+  vixBase: string,
+  req: ProviderRequest,
+  source: 'catalog' | 'live'
+): ProviderStreamResult {
+  const streams: StreamForStremio[] = [
+    {
+      title: `${name} ITA`,
+      url,
+      behaviorHints: { headers: { Referer: `${vixBase}/` } },
+    },
+  ];
+  debug(2, 'StreamingCommunity', 'stream pronto', {
+    name,
+    season: req.season,
+    episode: req.episode,
+    source,
+  });
+  return { streams };
+}
+
 export class StreamingCommunityProvider implements StreamProvider {
   readonly descriptor = descriptor;
 
@@ -204,31 +236,40 @@ export class StreamingCommunityProvider implements StreamProvider {
     try {
       const meta = await resolveTitleMeta(req, config, PROXY_KEY);
       if (!meta) return { streams: [] };
+      if (!req.isMovie && (req.season == null || req.episode == null)) return { streams: [] };
+
+      // Catalogo: match esatto per titolo. Con un id Stremio già utilizzabile
+      // da vixsrc (IMDb/TMDB) si salta ricerca e scheda del sito.
+      const kind = req.isMovie ? 'movie' : 'tv';
+      const cached = lookupTitle('streamingcommunity', meta, kind);
+      if (cached) {
+        if (!req.isMovie && cached.seasons != null && req.season! > cached.seasons) return { streams: [] };
+        const directId = req.provider === 'imdb' || req.provider === 'tmdb' ? req.providerId : '';
+        if (directId) {
+          try {
+            const url = await resolveVixsrcById(vixBase, directId, req.isMovie, req.season, req.episode);
+            if (url) return streamsFor(cached.name, url, vixBase, req, 'catalog');
+          } catch (error) {
+            const message = String((error as any)?.message || error);
+            // Titolo/episodio inesistente: la ricerca live non aggiungerebbe nulla.
+            if (/HTTP (403|404|429)/.test(message)) return { streams: [] };
+            debug(2, 'StreamingCommunity', 'catalogo diretto fallito, provo live', message);
+          }
+        }
+      }
+
       const detail = await findTitle(base, meta, req);
       if (!detail) return { streams: [] };
       if (!req.isMovie) {
-        if (req.season == null || req.episode == null) return { streams: [] };
         const season = (detail.seasons || []).find((s) => Number(s.number) === req.season);
         if (!season) return { streams: [] };
-        if (Number.isFinite(Number(season.episodes_count)) && req.episode > Number(season.episodes_count)) {
+        if (Number.isFinite(Number(season.episodes_count)) && req.episode! > Number(season.episodes_count)) {
           return { streams: [] };
         }
       }
-      const url = await resolveVixsrc(vixBase, detail, req);
+      const url = await resolveVixsrcById(vixBase, detailVideoId(detail), req.isMovie, req.season, req.episode);
       if (!url) return { streams: [] };
-      const streams: StreamForStremio[] = [
-        {
-          title: `${detail.name} ITA`,
-          url,
-          behaviorHints: { headers: { Referer: `${vixBase}/` } },
-        },
-      ];
-      debug(2, 'StreamingCommunity', 'stream pronto', {
-        name: detail.name,
-        season: req.season,
-        episode: req.episode,
-      });
-      return { streams };
+      return streamsFor(detail.name, url, vixBase, req, 'live');
     } catch (error) {
       debug(2, 'StreamingCommunity', 'errore', (error as any)?.message || String(error));
       return { streams: [] };

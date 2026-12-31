@@ -3,6 +3,7 @@ import { after, test } from 'node:test';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -53,6 +54,8 @@ function cleanEnv(extra = {}) {
     TVDB_PIN: SECRET_PIN,
     EASYPROXY_URL: '',
     EASYPROXY_PASSWORD: SECRET_PROXY,
+    CATALOG_DIR: path.join(os.tmpdir(), 'hany-test-catalog-vuoto'),
+    CATALOG_URL: '',
     ...extra,
   };
 }
@@ -93,7 +96,7 @@ async function stopServer(server) {
   if (running === server) running = null;
 }
 
-test('GET /status.json: shape senza mapping/catalog, versione e cache', { timeout: 30000 }, async () => {
+test('GET /status.json: shape con catalog, versione e cache', { timeout: 30000 }, async () => {
   const server = await startServer();
   try {
     const res = await fetch(`${server.base}/status.json`);
@@ -105,9 +108,15 @@ test('GET /status.json: shape senza mapping/catalog, versione e cache', { timeou
     assert.equal(res.headers.get('access-control-allow-origin'), '*');
     assert.equal(res.headers.get('cache-control'), 'no-store');
 
-    assert.deepEqual(Object.keys(body).sort(), ['addon', 'cache', 'cooldown', 'providers']);
+    assert.deepEqual(Object.keys(body).sort(), ['addon', 'cache', 'catalog', 'cooldown', 'providers']);
     assert.equal('mapping' in body, false, 'mapping non fa più parte di /status.json');
-    assert.equal('catalog' in body, false, 'catalog non fa più parte di /status.json');
+    assert.deepEqual(body.catalog, {
+      loaded: false,
+      entries: 0,
+      generatedAt: null,
+      originRevision: null,
+      stale: true,
+    });
 
     assert.deepEqual(body.providers, ['streamingcommunity']);
     assert.deepEqual(body.cooldown, [], 'nessun cooldown all\'avvio');
