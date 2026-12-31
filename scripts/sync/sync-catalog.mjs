@@ -26,6 +26,10 @@ export const DEFAULT_BASE_URL = 'https://streamingcornmunity.casa';
 export const DEFAULT_INTERVAL_MS = 1000;
 export const DELTA_MAX_PAGES = 20;
 export const FULL_MAX_PAGES = 1000;
+export const ALTA_DEFAULT_BASE_URL = 'https://alta.altadefinizionex.boats';
+export const ALTA_PAGE_SIZE = 60;
+export const ALTA_DELTA_MAX_PAGES = 20;
+export const ALTA_MIN_ENTRIES = 1000;
 const FETCH_TIMEOUT_MS = 15000;
 
 const UA =
@@ -82,7 +86,25 @@ export function entriesFromBody(body) {
   return titles.map(compactEntry).filter(Boolean);
 }
 
-export function buildMergedCatalogFile({ streamingcommunity, guardaserie, originRevision, generatedAt, previous }) {
+/** Voce AltaDefinizione dal JSON di /api/v1/web/archive. */
+export function compactAltaEntry(raw) {
+  if (!raw || raw.id == null || !raw.title || !raw.slug) return null;
+  const kind = String(raw.kind || '').toLowerCase();
+  const entry = {
+    id: Number(raw.id),
+    name: String(raw.title).trim(),
+    slug: String(raw.slug).trim(),
+    type: kind === 'series' || kind === 'tv' ? 'tv' : 'movie',
+  };
+  const year = Number(raw.year);
+  if (Number.isInteger(year) && year > 1900) entry.year = year;
+  if (typeof raw.imdbId === 'string' && /^tt\d{4,12}$/.test(raw.imdbId)) entry.imdbId = raw.imdbId;
+  const rating = Number(raw.rating);
+  if (Number.isFinite(rating) && rating > 0) entry.score = Math.round(rating * 10) / 10;
+  return entry;
+}
+
+export function buildMergedCatalogFile({ streamingcommunity, guardaserie, altadefinizione, originRevision, generatedAt, previous }) {
   const file = {
     ...(previous && typeof previous === 'object' ? previous : {}),
     version: CATALOG_VERSION,
@@ -93,6 +115,7 @@ export function buildMergedCatalogFile({ streamingcommunity, guardaserie, origin
       guardaserie,
     },
   };
+  if (altadefinizione) file.sites.altadefinizione = altadefinizione;
   if (originRevision) file.originRevision = originRevision;
   return file;
 }
@@ -144,14 +167,20 @@ export async function runSync(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const maxPagesCap = Number(options.maxPages || 0) || FULL_MAX_PAGES;
   const minGsSeries = Number(options.minGsSeries ?? GS_MIN_SERIES);
+  const altaBaseUrl = String(
+    options.altaBaseUrl || process.env.ALTADEFINIZIONE_BASE_URL || ALTA_DEFAULT_BASE_URL
+  ).replace(/\/+$/, '');
+  const minAltaEntries = Number(options.minAltaEntries ?? ALTA_MIN_ENTRIES);
   const log = options.log || ((...args) => console.log(...args));
 
   const previous = await loadPrevious({ previousUrl, previousFile, catalogFile });
   const previousSC = Array.isArray(previous?.sites?.streamingcommunity) ? previous.sites.streamingcommunity : [];
   const previousGS = Array.isArray(previous?.sites?.guardaserie) ? previous.sites.guardaserie : [];
+  const previousAlta = Array.isArray(previous?.sites?.altadefinizione) ? previous.sites.altadefinizione : [];
   const previousRevision = previous?.originRevision || '';
   const previousSCJson = JSON.stringify(previousSC);
   const previousGSJson = JSON.stringify(previousGS);
+  const previousAltaJson = JSON.stringify(previousAlta);
 
   let requests = 0;
   const lastByHost = new Map();
@@ -305,12 +334,96 @@ export async function runSync(options = {}) {
   const gsChanged = JSON.stringify(gsEntries) !== previousGSJson;
   log(`guardaserie: ${gsChanged ? 'aggiornato' : 'invariato'}, ${gsEntries.length} serie`);
 
+  // ---------------------------------------------------------------------------
+  // AltaDefinizione (/api/v1/web/archive, 60 per pagina, sort=data-di-aggiunta)
+  // ---------------------------------------------------------------------------
+  const fetchAltaPage = async (offset, withCount) => {
+    const url = new URL('/api/v1/web/archive', altaBaseUrl);
+    url.searchParams.set('limit', String(ALTA_PAGE_SIZE));
+    url.searchParams.set('offset', String(offset));
+    url.searchParams.set('sort', 'data-di-aggiunta');
+    if (withCount) url.searchParams.set('count', '1');
+    const res = await request(url.href);
+    const body = await res.json();
+    return {
+      items: (Array.isArray(body?.items) ? body.items : []).map(compactAltaEntry).filter(Boolean),
+      count: Number(body?.count) || 0,
+    };
+  };
+  const firstAlta = await fetchAltaPage(0, true);
+  const altaCount = firstAlta.count;
+  const previousAltaIds = new Set(previousAlta.map((entry) => Number(entry.id)));
+  let altaEntries;
+  let altaMode;
+  if (
+    !full &&
+    previousAlta.length &&
+    altaCount === previousAlta.length &&
+    firstAlta.items.every((entry) => previousAltaIds.has(Number(entry.id)))
+  ) {
+    altaEntries = previousAlta;
+    altaMode = 'unchanged';
+  } else {
+    let delta = null;
+    if (!full && previousAlta.length && firstAlta.items.some((entry) => !previousAltaIds.has(Number(entry.id)))) {
+      const fresh = [...firstAlta.items];
+      let pageItems = firstAlta.items;
+      let offset = 0;
+      let pages = 1;
+      let hitCap = false;
+      while (pageItems.some((entry) => !previousAltaIds.has(Number(entry.id)))) {
+        if (pages >= ALTA_DELTA_MAX_PAGES) {
+          hitCap = true;
+          break;
+        }
+        offset += ALTA_PAGE_SIZE;
+        if (offset >= altaCount) break;
+        const next = await fetchAltaPage(offset, false);
+        if (!next.items.length) break;
+        pages += 1;
+        pageItems = next.items;
+        fresh.push(...pageItems);
+      }
+      if (!hitCap) {
+        const merged = mergeEntries(previousAlta, fresh);
+        if (merged.length === altaCount) {
+          delta = merged;
+          log(`altadefinizione delta: ${pages} pagine, ${merged.length} voci`);
+        }
+      }
+    }
+    if (delta) {
+      altaEntries = delta;
+      altaMode = 'delta';
+    } else {
+      altaMode = 'full';
+      const collected = [...firstAlta.items];
+      for (let offset = ALTA_PAGE_SIZE; offset < altaCount; offset += ALTA_PAGE_SIZE) {
+        const page = await fetchAltaPage(offset, false);
+        if (!page.items.length) break;
+        collected.push(...page.items);
+        if ((offset / ALTA_PAGE_SIZE) % 50 === 0) log(`crawl Alta: offset ${offset}, ${collected.length} voci`);
+      }
+      altaEntries = mergeEntries([], collected);
+      if (altaCount && altaEntries.length < altaCount) {
+        throw new Error(`catalogo altadefinizione incompleto: ${altaEntries.length}/${altaCount} voci`);
+      }
+      log(`altadefinizione crawl completo: ${altaEntries.length} voci`);
+    }
+  }
+  if (altaEntries.length < minAltaEntries) {
+    throw new Error(`catalogo altadefinizione incompleto: ${altaEntries.length} voci (minimo ${minAltaEntries})`);
+  }
+  const altaChanged = JSON.stringify(altaEntries) !== previousAltaJson;
+  log(`altadefinizione: ${altaChanged ? 'aggiornato' : 'invariato'}, ${altaEntries.length} voci (${altaMode})`);
+
   const scChanged = JSON.stringify(scEntries) !== previousSCJson;
-  const changed = scChanged || gsChanged || !previous;
+  const changed = scChanged || gsChanged || altaChanged || !previous;
   if (changed && !dryRun) {
     const file = buildMergedCatalogFile({
       streamingcommunity: scEntries,
       guardaserie: gsEntries,
+      altadefinizione: altaEntries,
       originRevision: revision,
       previous,
     });
@@ -318,18 +431,19 @@ export async function runSync(options = {}) {
     const tmp = `${catalogFile}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(file)}\n`);
     fs.renameSync(tmp, catalogFile);
-    log(`scritto ${catalogFile}: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}`);
+    log(`scritto ${catalogFile}: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}, altadefinizione ${altaEntries.length}`);
   } else if (!changed) {
     log('nessuna modifica: file non riscritto');
   } else {
-    log(`dry-run: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}`);
+    log(`dry-run: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}, altadefinizione ${altaEntries.length}`);
   }
   return {
     changed,
     mode: scMode,
-    entries: scEntries.length + gsEntries.length,
+    entries: scEntries.length + gsEntries.length + altaEntries.length,
     scEntries: scEntries.length,
     gsEntries: gsEntries.length,
+    altaEntries: altaEntries.length,
     requests,
     revision,
   };

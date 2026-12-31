@@ -17,6 +17,7 @@ import type {
 import { createCaches, fetchResource, getProviderUrl, type ProviderCaches } from './core/index.js';
 import { normalizeTitleKey, resolveTitleMeta, type TitleMeta } from './core/media-meta.js';
 import { resolveVixsrcStream } from './core/vixsrc.js';
+import { lookupTitle } from '../catalog/matcher.js';
 import { debug } from '../utils/logger.js';
 
 const descriptor: ProviderDescriptor = {
@@ -98,26 +99,38 @@ export class AltaDefinizioneProvider implements StreamProvider {
       const meta = await resolveTitleMeta(req, config, PROXY_KEY);
       if (!meta) return { streams: [] };
 
-      const queries = [
-        ...new Set([meta.name, meta.originalName].map((q) => String(q || '').trim()).filter(Boolean)),
-      ];
-      let chosen: AltaArchiveItem | null = null;
-      for (const query of queries) {
-        const items = await searchAlta(base, query);
-        const ranked = items
-          .map((item) => ({ item, score: scoreItem(item, meta, req.isMovie) }))
-          .filter((entry) => entry.score >= 45 && /^tt\d{4,12}$/.test(String(entry.item.imdbId || '')))
-          .sort((a, b) => b.score - a.score);
-        if (ranked.length) {
-          chosen = ranked[0].item;
-          break;
+      // Catalogo: match titolo+anno -> imdbId già pronto, nessuna ricerca API.
+      const kind = req.isMovie ? 'movie' : 'tv';
+      const catalogHit = lookupTitle('altadefinizione', meta, kind);
+      let videoId = '';
+      let displayTitle = meta.name;
+      if (catalogHit && /^tt\d{4,12}$/.test(String(catalogHit.imdbId || ''))) {
+        videoId = String(catalogHit.imdbId);
+        displayTitle = meta.name || catalogHit.name;
+      } else {
+        const queries = [
+          ...new Set([meta.name, meta.originalName].map((q) => String(q || '').trim()).filter(Boolean)),
+        ];
+        let chosen: AltaArchiveItem | null = null;
+        for (const query of queries) {
+          const items = await searchAlta(base, query);
+          const ranked = items
+            .map((item) => ({ item, score: scoreItem(item, meta, req.isMovie) }))
+            .filter((entry) => entry.score >= 45 && /^tt\d{4,12}$/.test(String(entry.item.imdbId || '')))
+            .sort((a, b) => b.score - a.score);
+          if (ranked.length) {
+            chosen = ranked[0].item;
+            break;
+          }
         }
+        if (!chosen || !chosen.imdbId) return { streams: [] };
+        videoId = chosen.imdbId;
+        displayTitle = meta.name || chosen.title;
       }
-      if (!chosen || !chosen.imdbId) return { streams: [] };
 
       let url: string | null = null;
       try {
-        url = await resolveVixsrcStream(vixBase, chosen.imdbId, req.isMovie, req.season, req.episode, PROXY_KEY);
+        url = await resolveVixsrcStream(vixBase, videoId, req.isMovie, req.season, req.episode, PROXY_KEY);
       } catch (error) {
         // Episodio/stagione inesistente: vixsrc risponde 404/403 e fetchResource lancia.
         const message = String((error as any)?.message || error);
@@ -126,13 +139,13 @@ export class AltaDefinizioneProvider implements StreamProvider {
       }
       if (!url) return { streams: [] };
 
-      const name = meta.name || chosen.title;
+      const name = displayTitle;
       debug(2, 'AltaDefinizione', 'stream pronto', {
         name,
-        imdbId: chosen.imdbId,
+        imdbId: videoId,
         season: req.season,
         episode: req.episode,
-        source: 'vixsrc',
+        source: catalogHit ? 'catalog' : 'search',
       });
       return {
         streams: [

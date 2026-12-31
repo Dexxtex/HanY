@@ -33,6 +33,11 @@ const GS_SERIES_2 = `<urlset>
   <url><loc>https://guardaseriex.fun/serie-tv/250670-maxton-hall-streaming</loc><lastmod>2026-11-30</lastmod></url>
 </urlset>`;
 let gsExtra = '';
+const ALTA_BASE = [
+  { id: 45823, slug: 'smalltown-girl', title: 'Smalltown Girl', year: 2026, kind: 'movie', imdbId: 'tt1111111', rating: '6.1' },
+  { id: 28631, slug: 'beast-games', title: 'Beast Games', year: 2024, kind: 'series', imdbId: 'tt2222222', rating: '7.2' },
+];
+let altaItems = [...ALTA_BASE];
 let revision = 'rev-1';
 let createdPages = [[C, B], [A]];
 let fullPages = [[A, B], [C]];
@@ -67,6 +72,15 @@ const server = http.createServer((req, res) => {
   }
   if (url.pathname === '/sitemap/serie-1.xml') return res.writeHead(200).end(GS_SERIES_1);
   if (url.pathname === '/sitemap/serie-2.xml') return res.writeHead(200).end(GS_SERIES_2 + gsExtra);
+  if (url.pathname === '/api/v1/web/archive') {
+    const offset = Number(url.searchParams.get('offset') || '0');
+    const limit = Math.min(60, Number(url.searchParams.get('limit') || '60') || 60);
+    const body = { ok: true, items: altaItems.slice(offset, offset + limit) };
+    if (url.searchParams.get('count') === '1') body.count = altaItems.length;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(body));
+    return;
+  }
   if (url.pathname !== '/api/catalog' || url.searchParams.get('mode') !== 'archive') {
     res.writeHead(404).end();
     return;
@@ -110,6 +124,7 @@ beforeEach(() => {
   requests = 0;
   statusOverride = 0;
   gsExtra = '';
+  altaItems = [...ALTA_BASE];
   revision = 'rev-1';
   createdPages = [[C, B], [A]];
   fullPages = [[A, B], [C]];
@@ -126,11 +141,13 @@ const run = (options = {}) =>
   runSync({
     baseUrl,
     guardaserieBaseUrl: baseUrl,
+    altaBaseUrl: baseUrl,
     intervalMs: 0,
     outDir: dir,
     log: quiet,
     years: YEARS,
     minGsSeries: 1,
+    minAltaEntries: 1,
     ...options,
   });
 
@@ -177,14 +194,19 @@ test('crawl completo senza catalogo precedente', async () => {
   assert.equal(result.mode, 'full');
   assert.equal(result.scEntries, 3);
   assert.equal(result.gsEntries, 3);
-  assert.equal(result.entries, 6);
-  assert.equal(result.requests, 12, '9 SC (revisione + 4 bucket x2 tipi) + 3 GS (indice + 2 sitemap)');
+  assert.equal(result.altaEntries, 2);
+  assert.equal(result.entries, 8);
+  assert.equal(result.requests, 13, '9 SC + 3 GS + 1 Alta (una pagina da 60)');
   const file = JSON.parse(fs.readFileSync(path.join(dir, 'catalogs.json'), 'utf8'));
   assert.equal(file.version, 1);
   assert.equal(file.originRevision, 'rev-1');
   assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3]);
   assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670]);
   assert.equal(file.sites.guardaserie[0].lastMod, '2026-12-05');
+  assert.deepEqual(file.sites.altadefinizione, [
+    { id: 28631, name: 'Beast Games', slug: 'beast-games', type: 'tv', year: 2024, imdbId: 'tt2222222', score: 7.2 },
+    { id: 45823, name: 'Smalltown Girl', slug: 'smalltown-girl', type: 'movie', year: 2026, imdbId: 'tt1111111', score: 6.1 },
+  ]);
 });
 
 test('revisione invariata: una sola richiesta e nessun file riscritto', async () => {
@@ -196,7 +218,7 @@ test('revisione invariata: una sola richiesta e nessun file riscritto', async ()
   const result = await run({ previousFile: filePath });
   assert.equal(result.changed, false);
   assert.equal(result.mode, 'unchanged');
-  assert.equal(requests, 4, '1 controllo revisione SC + 3 sitemap GS');
+  assert.equal(requests, 5, '1 revisione SC + 3 sitemap GS + 1 controllo Alta');
   assert.equal(fs.statSync(filePath).mtimeMs, mtime);
 });
 
@@ -211,12 +233,13 @@ test('delta: nuove voci da sort=created_at unite a quelle esistenti', async () =
   const result = await run({ previousFile, outDir });
   assert.equal(result.changed, true);
   assert.equal(result.mode, 'delta');
-  assert.equal(result.requests, 5, '2 pagine SC + 3 sitemap GS');
-  assert.equal(result.entries, 7, '4 SC + 3 GS');
+  assert.equal(result.requests, 6, '2 pagine SC + 3 sitemap GS + 1 controllo Alta');
+  assert.equal(result.entries, 9, '4 SC + 3 GS + 2 Alta');
   const file = JSON.parse(fs.readFileSync(path.join(outDir, 'catalogs.json'), 'utf8'));
   assert.equal(file.originRevision, 'rev-2');
   assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3, 4]);
   assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670]);
+  assert.deepEqual(file.sites.altadefinizione.map((e) => e.id), [28631, 45823]);
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 
@@ -241,11 +264,32 @@ test('solo Guardaserie cambia: StreamingCommunity invariato, file riscritto', as
   const result = await run({ previousFile, outDir });
   assert.equal(result.mode, 'unchanged', 'StreamingCommunity non si ricrawla');
   assert.equal(result.changed, true);
-  assert.equal(result.requests, 4, '1 controllo revisione SC + 3 sitemap GS');
+  assert.equal(result.requests, 5, '1 revisione SC + 3 sitemap GS + 1 controllo Alta');
   assert.equal(result.gsEntries, 4);
   const file = JSON.parse(fs.readFileSync(path.join(outDir, 'catalogs.json'), 'utf8'));
   assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3]);
   assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670, 999001]);
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
+test('solo Alta cambia: delta dalla prima pagina, SC e GS invariati', async () => {
+  await run({ full: true });
+  const previousFile = path.join(dir, 'catalogs.json');
+  altaItems = [
+    { id: 45824, slug: 'nuovo-film', title: 'Nuovo Film', year: 2026, kind: 'movie', imdbId: 'tt3333333', rating: '7.0' },
+    ...ALTA_BASE,
+  ];
+  requests = 0;
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hany-sync-alta-'));
+  const result = await run({ previousFile, outDir });
+  assert.equal(result.mode, 'unchanged', 'StreamingCommunity non si ricrawla');
+  assert.equal(result.changed, true);
+  assert.equal(result.requests, 5, '1 SC + 3 GS + 1 pagina Alta');
+  assert.equal(result.altaEntries, 3);
+  const file = JSON.parse(fs.readFileSync(path.join(outDir, 'catalogs.json'), 'utf8'));
+  assert.deepEqual(file.sites.streamingcommunity.map((e) => e.id), [1, 2, 3]);
+  assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670]);
+  assert.deepEqual(file.sites.altadefinizione.map((e) => e.id), [28631, 45823, 45824]);
   fs.rmSync(outDir, { recursive: true, force: true });
 });
 

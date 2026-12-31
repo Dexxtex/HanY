@@ -99,6 +99,7 @@ export function reloadCatalog(): boolean {
 }
 
 function entryYear(entry: CatalogEntry): number | null {
+  if (entry.year != null && Number.isFinite(Number(entry.year))) return Number(entry.year);
   const year = yearOf(entry.lastAirDate);
   return year ? Number(year) : null;
 }
@@ -133,10 +134,14 @@ export function lookupTitle(
   if (!candidates.length) return null;
 
   let filtered = candidates;
-  if (kind === 'movie' && meta.year) {
+  if (meta.year) {
     const wantedYear = Number(yearOf(meta.year));
     if (Number.isFinite(wantedYear)) {
       filtered = candidates.filter((entry) => {
+        // Per le serie l'anno si usa solo se il catalogo lo dichiara come anno
+        // d'inizio (campo `year`, es. Alta); `lastAirDate` di StreamingCommunity
+        // è l'ultima messa in onda e non va usato per filtrare.
+        if (kind === 'tv' && entry.year == null) return true;
         const year = entryYear(entry);
         return year === null || Math.abs(year - wantedYear) <= 1;
       });
