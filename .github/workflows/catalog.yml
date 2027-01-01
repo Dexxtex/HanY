@@ -1,8 +1,9 @@
 name: Catalog
 
-# Catalogo offline (StreamingCommunity + Guardaserie) sul branch orfano `data`.
-# Giornaliero: StreamingCommunity ha delta su `originRevision` (sort=created_at);
-# Guardaserie rilegge 1 indice + 2 sitemap (id TMDB + lastmod). La domenica (o a
+# Catalogo offline (SC + GS + Alta + Mediaset + RaiPlay) sul branch orfano `data`.
+# Giornaliero: StreamingCommunity ha delta su `originRevision` (sort=created_at).
+# Guardaserie usa il proxy residenziale (secret CATALOG_PROXY_URL) se presente;
+# senza secret viene saltata (Cloudflare 403 sul runner GitHub). La domenica (o a
 # mano con `full`) rifà il crawl completo di StreamingCommunity.
 on:
   schedule:
@@ -29,10 +30,19 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 12.15.0
+
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
           node-version: 26
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
 
       - name: Sync catalog
         id: sync
@@ -40,9 +50,13 @@ jobs:
           CATALOG_OUT_DIR: data
           CATALOG_PREVIOUS_URL: https://raw.githubusercontent.com/${{ github.repository }}/data/catalogs.json
           CATALOG_INTERVAL_MS: '1000'
+          CATALOG_PROXY_URL: ${{ secrets.CATALOG_PROXY_URL }}
           MANUAL_FULL: ${{ inputs.full }}
         run: |
           set -euo pipefail
+          if [ -z "${CATALOG_PROXY_URL:-}" ]; then
+            export CATALOG_SKIP_SITES=guardaserie
+          fi
           ARGS=""
           if [ "$MANUAL_FULL" = "true" ] || [ "$(date -u +%u)" = "7" ]; then
             ARGS="--full"

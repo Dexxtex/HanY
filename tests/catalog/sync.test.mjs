@@ -490,6 +490,25 @@ test('feed Mediaset sotto il minimo: errore e nessun file scritto', async () => 
   assert.equal(fs.existsSync(path.join(dir, 'catalogs.json')), false);
 });
 
+test('skipSites guardaserie: nessuna richiesta GS e blocco precedente mantenuto', async () => {
+  await run({ full: true });
+  const previousFile = path.join(dir, 'catalogs.json');
+  revision = 'rev-2';
+  createdPages = [[D, C], [B, A]];
+  fullPages = [[A, B], [C, D]];
+  requests = 0;
+  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hany-sync-skip-gs-'));
+  const result = await run({ previousFile, outDir, skipSites: ['guardaserie'] });
+  assert.equal(result.mode, 'delta');
+  assert.equal(result.changed, true);
+  assert.equal(result.requests, 6, '2 SC + 0 GS + 1 Alta + 2 Mediaset + 1 RaiPlay');
+  assert.equal(result.gsEntries, 3);
+  const file = JSON.parse(fs.readFileSync(path.join(outDir, 'catalogs.json'), 'utf8'));
+  assert.deepEqual(file.sites.guardaserie.map((e) => e.id), [1396, 82596, 250670]);
+  assert.equal(file.sites.streamingcommunity.length, 4);
+  fs.rmSync(outDir, { recursive: true, force: true });
+});
+
 test('403/429 ferma subito il sync senza scrivere', async () => {
   statusOverride = 429;
   await assert.rejects(() => run({ full: true }), /stop immediato/);

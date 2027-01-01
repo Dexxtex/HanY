@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Catalogo offline unico (StreamingCommunity + Guardaserie + Alta + Mediaset)
+ * Catalogo offline unico (StreamingCommunity + Guardaserie + Alta + Mediaset + RaiPlay)
  * scritto in `CATALOG_OUT_DIR/catalogs.json` (default `data`).
  *
  * StreamingCommunity: `/api/catalog?mode=archive&page=N` (60/pagina); delta da
@@ -62,6 +62,35 @@ const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function createProxyFetch(proxyUrl) {
+  const proxy = String(proxyUrl || '').trim();
+  if (!proxy) return null;
+  if (/^socks/i.test(proxy)) {
+    const [{ SocksProxyAgent }, nodeFetchModule] = await Promise.all([
+      import('socks-proxy-agent'),
+      import('node-fetch'),
+    ]);
+    const agent = new SocksProxyAgent(proxy);
+    const nodeFetch = nodeFetchModule.default || nodeFetchModule;
+    return (url, options = {}) => nodeFetch(url, { ...options, agent });
+  }
+  if (/^https?:\/\//i.test(proxy)) {
+    const { ProxyAgent, fetch: undiciFetch } = await import('undici');
+    const dispatcher = new ProxyAgent(proxy);
+    return (url, options = {}) => undiciFetch(url, { ...options, dispatcher });
+  }
+  throw new Error('proxy non valido: serve socks5h://, socks5:// o http(s)://');
+}
+
+function redactProxyError(message, proxyUrl) {
+  let text = String(message || '');
+  const raw = String(proxyUrl || '').trim();
+  if (raw) text = text.split(raw).join('[proxy]');
+  return text
+    .replace(/(socks5h?:\/\/)[^@\s/]+@/gi, '$1***@')
+    .replace(/(https?:\/\/)[^@\s/]+@/gi, '$1***@');
+}
 
 /** Bucket `year` accettati dall'API: anni 2001+ e decenni 2000..1910. */
 export function defaultYearFilters(nowYear = new Date().getUTCFullYear()) {
@@ -349,6 +378,12 @@ export async function runSync(options = {}) {
   const dryRun = Boolean(options.dryRun);
   const maxPagesCap = Number(options.maxPages || 0) || FULL_MAX_PAGES;
   const minGsSeries = Number(options.minGsSeries ?? GS_MIN_SERIES);
+  const skipSites = new Set(
+    String(options.skipSites ?? process.env.CATALOG_SKIP_SITES ?? '')
+      .split(',')
+      .map((site) => site.trim().toLowerCase())
+      .filter(Boolean)
+  );
   const altaBaseUrl = String(
     options.altaBaseUrl || process.env.ALTADEFINIZIONE_BASE_URL || ALTA_DEFAULT_BASE_URL
   ).replace(/\/+$/, '');
@@ -364,6 +399,9 @@ export async function runSync(options = {}) {
   const raiplayPages = Array.isArray(options.raiplayPages) && options.raiplayPages.length
     ? options.raiplayPages.map(String)
     : [...RAIPLAY_CATEGORY_PAGES];
+  const guardaserieProxyUrl = String(
+    options.guardaserieProxyUrl ?? process.env.GUARDASERIE_PROXY_URL ?? process.env.CATALOG_PROXY_URL ?? ''
+  ).trim();
   const log = options.log || ((...args) => console.log(...args));
 
   const previous = await loadPrevious({ previousUrl, previousFile, catalogFile });
@@ -388,17 +426,26 @@ export async function runSync(options = {}) {
     if (last > 0 && wait > 0) await sleep(wait);
     lastByHost.set(host, Date.now());
     requests += 1;
-    const res = await fetch(url, {
-      method: options.method || 'GET',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: {
-        'user-agent': UA,
-        accept: 'application/json,application/xml,text/xml,*/*;q=0.8',
-        'accept-language': 'it-IT,it;q=0.9',
-        ...(options.headers || {}),
-      },
-      body: options.body,
-    });
+    const fetchImpl = options.proxyFetch || fetch;
+    let res;
+    try {
+      res = await fetchImpl(url, {
+        method: options.method || 'GET',
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        headers: {
+          'user-agent': UA,
+          accept: 'application/json,application/xml,text/xml,*/*;q=0.8',
+          'accept-language': 'it-IT,it;q=0.9',
+          ...(options.headers || {}),
+        },
+        body: options.body,
+      });
+    } catch (error) {
+      if (options.proxyFetch) {
+        throw new Error(redactProxyError(error?.message || String(error), guardaserieProxyUrl));
+      }
+      throw error;
+    }
     if (res.status === 403 || res.status === 429) {
       throw new Error(`HTTP ${res.status} su ${url}: stop immediato`);
     }
@@ -523,20 +570,30 @@ export async function runSync(options = {}) {
   // ---------------------------------------------------------------------------
   // Guardaserie (sitemap: indice + serie-*.xml)
   // ---------------------------------------------------------------------------
-  const gsIndexXml = await (await request(`${gsBaseUrl}/sitemap.xml`)).text();
-  const gsSitemaps = parseGuardaserieSitemapIndex(gsIndexXml);
-  if (!gsSitemaps.length) throw new Error('sitemap guardaserie senza serie-*.xml');
-  const gsById = new Map();
-  for (const url of gsSitemaps) {
-    const xml = await (await request(url)).text();
-    for (const entry of parseGuardaserieSeriesSitemap(xml)) gsById.set(entry.id, entry);
+  let gsEntries;
+  let gsChanged = false;
+  if (skipSites.has('guardaserie')) {
+    gsEntries = previousGS;
+    log(`guardaserie: saltato (CATALOG_SKIP_SITES), ${gsEntries.length} serie precedenti mantenute`);
+  } else {
+    const gsProxyFetch = guardaserieProxyUrl ? await createProxyFetch(guardaserieProxyUrl) : null;
+    if (gsProxyFetch) log('guardaserie: proxy configurato');
+    const gsRequest = (url) => request(url, { proxyFetch: gsProxyFetch });
+    const gsIndexXml = await (await gsRequest(`${gsBaseUrl}/sitemap.xml`)).text();
+    const gsSitemaps = parseGuardaserieSitemapIndex(gsIndexXml);
+    if (!gsSitemaps.length) throw new Error('sitemap guardaserie senza serie-*.xml');
+    const gsById = new Map();
+    for (const url of gsSitemaps) {
+      const xml = await (await gsRequest(url)).text();
+      for (const entry of parseGuardaserieSeriesSitemap(xml)) gsById.set(entry.id, entry);
+    }
+    gsEntries = [...gsById.values()].sort((a, b) => a.id - b.id);
+    if (gsEntries.length < minGsSeries) {
+      throw new Error(`catalogo guardaserie incompleto: ${gsEntries.length} serie (minimo ${minGsSeries})`);
+    }
+    gsChanged = JSON.stringify(gsEntries) !== previousGSJson;
+    log(`guardaserie: ${gsChanged ? 'aggiornato' : 'invariato'}, ${gsEntries.length} serie`);
   }
-  const gsEntries = [...gsById.values()].sort((a, b) => a.id - b.id);
-  if (gsEntries.length < minGsSeries) {
-    throw new Error(`catalogo guardaserie incompleto: ${gsEntries.length} serie (minimo ${minGsSeries})`);
-  }
-  const gsChanged = JSON.stringify(gsEntries) !== previousGSJson;
-  log(`guardaserie: ${gsChanged ? 'aggiornato' : 'invariato'}, ${gsEntries.length} serie`);
 
   // ---------------------------------------------------------------------------
   // AltaDefinizione (/api/v1/web/archive, 60 per pagina, sort=data-di-aggiunta)
