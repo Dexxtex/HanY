@@ -56,6 +56,16 @@ test('unifyStreams: proxy rilevato da api_password= nell\'URL', () => {
   assert.equal(out.behaviorHints.bingeGroup, 'demosource-proxy-sub');
 });
 
+test('unifyStreams: proxy rilevato dal path extractor EasyProxy', () => {
+  const [out] = unifyStreams([{
+    title: 'Demo Show S1E1',
+    url: 'http://proxy.local:7860/extractor/video.m3u8?host=mediaset&d=https%3A%2F%2Fexample.test',
+  }], 'Demo Source');
+
+  assert.equal(out.title, '🎞️ Demo Show S1E1\n🎧 SUB\n🛡️ Proxy (ON)');
+  assert.equal(out.behaviorHints.bingeGroup, 'demosource-proxy-sub');
+});
+
 test('unifyStreams: marker, 💾 size/res e icona lock nel titolo', () => {
   const raw = ['[ITA] Demo Titolo 🔓', '💾 1.58Gb • 1080p'].join('\n');
   const [out] = unifyStreams([{

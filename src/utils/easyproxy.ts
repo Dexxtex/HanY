@@ -37,3 +37,20 @@ export const buildEasyProxyHlsUrl = (
   proxyPassword: string,
   headers?: EasyProxyHeaders
 ): string => buildEasyProxyUrl('/proxy/hls/manifest.m3u8', manifestUrl, proxyUrl, proxyPassword, headers);
+
+/** URL dell'extractor EasyProxy per una pagina sorgente (es. scheda Mediaset). */
+export const buildEasyProxyExtractorUrl = (
+  host: string,
+  sourceUrl: string,
+  proxyUrl: string,
+  proxyPassword: string
+): string => {
+  if (!sourceUrl || !proxyUrl.trim()) return sourceUrl;
+
+  const raw = proxyUrl.trim();
+  const base = /^https?:\/\//i.test(raw) ? raw.replace(/\/+$/, '') : `http://${raw.replace(/\/+$/, '')}`;
+  const params = new URLSearchParams({ host, d: sourceUrl, redirect_stream: 'true' });
+  if (proxyPassword) params.set('api_password', proxyPassword);
+
+  return `${base}/extractor/video.m3u8?${params.toString()}`;
+};

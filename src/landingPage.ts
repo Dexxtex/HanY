@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Manifest } from 'stremio-addon-sdk';
+import { providerDescriptors } from './providers/registry.js';
 
 /**
  * HanY — Cosmic editorial.
@@ -295,7 +296,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .sources {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;
 }
 
@@ -342,6 +343,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     color: #87dccd;
 }
 
+.source:nth-child(4) .initial {
+    color: #f6c177;
+}
+
+.source:nth-child(5) .initial {
+    color: #c8a7ff;
+}
+
 .source strong {
     font-size: 13px;
     display: block;
@@ -349,15 +358,30 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .source small {
     display: block;
-    font: 9px monospace;
+    font: 9px/1.45 monospace;
     color: var(--muted);
     margin-top: 8px;
+}
+
+.source .proxy-badge {
+    display: inline-block;
+    margin-top: 10px;
+    padding: 4px 6px;
+    border: 1px solid #f4788870;
+    color: #ffc2cc;
+    font: 8px monospace;
+    letter-spacing: 0.3px;
+    text-transform: uppercase;
 }
 
 .hint {
     font-size: 11px;
     color: var(--muted);
     line-height: 1.65;
+}
+
+.hint.error {
+    color: #ffabba;
 }
 
 .actions {
@@ -756,6 +780,13 @@ const CLIENT_SCRIPT = String.raw`
     var manifestUrl = '';
     var providerFields = Array.isArray(pageData.providers) ? pageData.providers : [];
 
+    function selectedProviders() {
+        return providerFields.filter(function (field) {
+            var input = getElement(field.key);
+            return input && input.checked;
+        });
+    }
+
     function toBoolean(value, fallback) {
         if (value === undefined || value === null) {
             return fallback;
@@ -841,6 +872,26 @@ const CLIENT_SCRIPT = String.raw`
             : 'EasyProxy';
         getElement('proxyFields').hidden = mode !== 'proxy';
 
+        var requiredActive = active.filter(function (field) {
+            return field.requiresProxy;
+        });
+        var proxyWarning = getElement('proxyWarning');
+        if (proxyWarning) {
+            if (requiredActive.length) {
+                var requiredLabels = requiredActive.map(function (field) {
+                    return field.label || field.key;
+                }).join(', ');
+                proxyWarning.hidden = false;
+                proxyWarning.classList.toggle('error', mode === 'direct');
+                proxyWarning.textContent = mode === 'direct'
+                    ? 'EasyProxy richiesto da ' + requiredLabels + ': in Direct non producono stream.'
+                    : 'EasyProxy usato per ' + requiredLabels + '.';
+            } else {
+                proxyWarning.hidden = true;
+                proxyWarning.textContent = '';
+            }
+        }
+
         document.querySelectorAll('.source').forEach(function (card) {
             var input = card.querySelector('input');
             if (input) {
@@ -895,11 +946,19 @@ const CLIENT_SCRIPT = String.raw`
     }
 
     function validateConfig() {
-        if (providerFields.length && !providerFields.some(function (field) {
-            var input = getElement(field.key);
-            return input && input.checked;
-        })) {
+        var active = selectedProviders();
+        if (providerFields.length && !active.length) {
             showMessage('Seleziona almeno una sorgente.', true);
+            return false;
+        }
+        var requiredActive = active.filter(function (field) {
+            return field.requiresProxy;
+        });
+        if (mode === 'direct' && requiredActive.length) {
+            var requiredLabels = requiredActive.map(function (field) {
+                return field.label || field.key;
+            }).join(', ');
+            showMessage('EasyProxy richiesto da ' + requiredLabels + ': scegli Con proxy oppure deseleziona.', true);
             return false;
         }
 
@@ -1142,7 +1201,8 @@ export function landingTemplate(
     const defaults: Record<string, unknown> = {};
     const fields = Array.isArray(manifest.config) ? manifest.config : [];
     const configKeys = new Set<string>();
-    const providerFields: { key: string; label: string }[] = [];
+    const providerFields: { key: string; label: string; description?: string; requiresProxy?: boolean }[] = [];
+    const descriptorByConfigKey = new Map(providerDescriptors().map(descriptor => [descriptor.configKey, descriptor]));
 
     fields.forEach((field: any) => {
         if (!field || typeof field.key !== 'string') return;
@@ -1151,7 +1211,14 @@ export function landingTemplate(
             defaults[field.key] = field.default;
         }
         if (field.type === 'checkbox') {
-            providerFields.push({ key: field.key, label: providerLabel(field) });
+            const descriptor = descriptorByConfigKey.get(field.key);
+            const entry: { key: string; label: string; description?: string; requiresProxy?: boolean } = {
+                key: field.key,
+                label: providerLabel(field),
+            };
+            if (descriptor?.description) entry.description = descriptor.description;
+            if (descriptor?.requiresProxy) entry.requiresProxy = true;
+            providerFields.push(entry);
         }
     });
 
@@ -1168,11 +1235,15 @@ export function landingTemplate(
     const providerCards = providerFields.map(field => {
         const label = escapeHtml(field.label);
         const key = escapeHtml(field.key);
+        const subtitle = escapeHtml(field.description || 'PROVIDER');
+        const badge = field.requiresProxy
+            ? '\n                                <span class="proxy-badge">EasyProxy richiesto</span>'
+            : '';
         return `<label class="source selected">
                                 <input id="${key}" type="checkbox" checked aria-label="Abilita ${label}">
                                 <span class="initial">${escapeHtml(providerInitials(field.label))}</span>
                                 <strong>${label}</strong>
-                                <small>PROVIDER</small>
+                                <small>${subtitle}</small>${badge}
                             </label>`;
     }).join('\n                            ');
     const providerCountText = `${providerFields.length} ${providerFields.length === 1 ? 'sorgente selezionata' : 'sorgenti selezionate'}`;
@@ -1324,7 +1395,7 @@ ${STYLESHEET}
                         <div class="pane-head">
                             <div>
                                 <h2>Trova la tua strada.</h2>
-                                <p>Direct oppure il tuo proxy. Senza perdere il filo.</p>
+                                <p>Direct oppure EasyProxy. Senza perdere il filo.</p>
                             </div>
                             <span class="meta">03 — Connection</span>
                         </div>
@@ -1333,14 +1404,16 @@ ${STYLESHEET}
                             <button class="mode active" type="button" data-mode="direct" aria-pressed="true">
                                 <span class="letter">A / ESSENTIAL</span>
                                 <h3>Direct.</h3>
-                                <p>Tutti i provider in diretta. Nessun proxy nel link.</p>
+                                <p>Nessun proxy nel link. Mediaset Infinity e RaiPlay non producono stream.</p>
                             </button>
                             <button class="mode" type="button" data-mode="proxy" aria-pressed="false">
                                 <span class="letter">B / YOUR SETUP</span>
                                 <h3>Con proxy.</h3>
-                                <p>Tutti i provider via EasyProxy. Collega il tuo.</p>
+                                <p>EasyProxy per Mediaset Infinity e RaiPlay. Collega il tuo.</p>
                             </button>
                         </div>
+
+                        <p class="hint" id="proxyWarning" hidden></p>
 
                         <div class="fields" id="proxyFields" hidden>
                             <div class="pair">
@@ -1364,8 +1437,8 @@ ${STYLESHEET}
                         </div>
 
                         <p class="hint">
-                            La scelta vale per tutti i provider. La modalità proxy non verifica
-                            l’accessibilità del servizio.
+                            EasyProxy serve a Mediaset Infinity e RaiPlay: gli altri provider restano diretti.
+                            La modalità proxy non verifica l’accessibilità del servizio.
                         </p>
 
                         <div class="actions">

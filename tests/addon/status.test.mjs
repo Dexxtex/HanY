@@ -118,7 +118,7 @@ test('GET /status.json: shape con catalog, versione e cache', { timeout: 30000 }
       stale: true,
     });
 
-    assert.deepEqual(body.providers, ['streamingcommunity', 'guardaserie', 'altadefinizione']);
+    assert.deepEqual(body.providers, ['streamingcommunity', 'guardaserie', 'altadefinizione', 'mediaset', 'raiplay']);
     assert.deepEqual(body.cooldown, [], 'nessun cooldown all\'avvio');
     assert.deepEqual(body.cache, {
       entries: 0,
@@ -184,7 +184,7 @@ test('GET /manifest.json: film e serie, idPrefixes, risorse e config', { timeout
 
     assert.deepEqual(
       manifest.config.map((field) => field.key),
-      ['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'easyProxyUrl', 'easyProxyPassword', 'streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled']
+      ['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'easyProxyUrl', 'easyProxyPassword', 'streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled', 'mediasetEnabled', 'raiplayEnabled']
     );
     const checkbox = manifest.config.find((field) => field.type === 'checkbox');
     assert.equal(checkbox.key, 'streamingcommunityEnabled');
@@ -202,7 +202,7 @@ test('GET /manifest.json: film e serie, idPrefixes, risorse e config', { timeout
     assert.equal('configurationRequired' in (installed.behaviorHints || {}), false);
     assert.deepEqual(
       installed.config.map((field) => field.key),
-      ['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'easyProxyUrl', 'easyProxyPassword', 'streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled']
+      ['tmdbApiKey', 'tvdbApiKey', 'tvdbPin', 'easyProxyUrl', 'easyProxyPassword', 'streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled', 'mediasetEnabled', 'raiplayEnabled']
     );
   } finally {
     await stopServer(server);

@@ -15,12 +15,16 @@ import type {
 import { StreamingCommunityProvider } from './streamingcommunity.js';
 import { GuardaserieProvider } from './guardaserie.js';
 import { AltaDefinizioneProvider } from './altadefinizione.js';
+import { MediasetProvider } from './mediaset.js';
+import { RaiPlayProvider } from './raiplay.js';
 
 /** Registro dei provider attivi; l'ordine è quello di priorità degli stream. */
 export const PROVIDERS: StreamProvider[] = [
   new StreamingCommunityProvider(),
   new GuardaserieProvider(),
   new AltaDefinizioneProvider(),
+  new MediasetProvider(),
+  new RaiPlayProvider(),
 ];
 
 /** Provider abilitati: è il kill switch d'ambiente `*_ENABLED=false` a vincere. */

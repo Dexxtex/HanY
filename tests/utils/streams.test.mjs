@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import http from 'node:http';
 import { once } from 'node:events';
 import { ProxyAgent } from 'undici';
-import { buildEasyProxyHlsUrl, buildEasyProxyStreamUrl } from '../../dist/utils/easyproxy.js';
+import { buildEasyProxyExtractorUrl, buildEasyProxyHlsUrl, buildEasyProxyStreamUrl } from '../../dist/utils/easyproxy.js';
 import { fetchResource, fetchWithTimeout } from '../../dist/providers/core/fetch-resource.js';
 import { createCaches } from '../../dist/providers/core/cache.js';
 
@@ -56,6 +56,26 @@ test('buildEasyProxyHlsUrl uses the HLS alias and forwards headers', () => {
   assert.equal(parsed.searchParams.get('h_Referer'), 'https://site.example/ep');
 });
 
+test('buildEasyProxyExtractorUrl punta a /extractor/video.m3u8 con host, d e redirect_stream', () => {
+  const url = buildEasyProxyExtractorUrl(
+    'mediaset',
+    'https://mediasetinfinity.mediaset.it/movie/esempio/esempio_F123456789012345',
+    'http://easyproxy.local:7860/',
+    'p&ss#word'
+  );
+  const parsed = new URL(url);
+  assert.equal(parsed.origin, 'http://easyproxy.local:7860');
+  assert.equal(parsed.pathname, '/extractor/video.m3u8');
+  assert.equal(parsed.searchParams.get('host'), 'mediaset');
+  assert.equal(
+    parsed.searchParams.get('d'),
+    'https://mediasetinfinity.mediaset.it/movie/esempio/esempio_F123456789012345'
+  );
+  assert.equal(parsed.searchParams.get('redirect_stream'), 'true');
+  assert.equal(parsed.searchParams.get('api_password'), 'p&ss#word');
+  assert.equal(parsed.hash, '');
+});
+
 test('buildEasyProxy* returns the raw URL when EasyProxy is not configured', () => {
   assert.equal(
     buildEasyProxyStreamUrl('https://cdn.example/x.mp4', '', ''),
@@ -64,6 +84,10 @@ test('buildEasyProxy* returns the raw URL when EasyProxy is not configured', () 
   assert.equal(
     buildEasyProxyHlsUrl('https://cdn.example/x.m3u8', '', ''),
     'https://cdn.example/x.m3u8'
+  );
+  assert.equal(
+    buildEasyProxyExtractorUrl('mediaset', 'https://mediasetinfinity.mediaset.it/video/x_F123', '', ''),
+    'https://mediasetinfinity.mediaset.it/video/x_F123'
   );
 });
 

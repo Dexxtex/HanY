@@ -25,6 +25,7 @@ const descriptor: ProviderDescriptor = {
   envEnabled: 'GUARDASERIE_ENABLED',
   configKey: 'guardaserieEnabled',
   domainsKey: 'guardaserie',
+  description: 'Serie TV',
 };
 
 const caches: ProviderCaches = createCaches();

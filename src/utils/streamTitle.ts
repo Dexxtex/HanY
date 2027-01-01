@@ -43,6 +43,7 @@ export function unifyStreams(original: Stream[], providerLabelName: string): Str
         //  - presence of api_password= (EasyProxy wrapper)
         //  - behaviorHints.proxyHeaders flag
         const proxyOn = /\/proxy\//i.test(url)
+            || /\/extractor\//i.test(url)
             || /api_password=/i.test(url);
         let sizeHuman: string | undefined; // already formatted (e.g. 1.58Gb / 850MB)
         let resHuman: string | undefined;  // e.g. 1080p

@@ -77,6 +77,7 @@ test('registro: StreamingCommunity è registrato con il suo descriptor', () => {
     envEnabled: 'STREAMINGCOMMUNITY_ENABLED',
     configKey: 'streamingcommunityEnabled',
     domainsKey: 'streamingcommunity',
+    description: 'Film e serie TV',
   });
 });
 

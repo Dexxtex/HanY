@@ -2,10 +2,10 @@
  * Catalogo offline: forma del file pubblicato sul branch `data` e delle voci.
  * Una voce è il minimo che serve a trovare la scheda sul sito senza cercare.
  */
-export type CatalogSite = 'streamingcommunity' | 'guardaserie' | 'altadefinizione';
+export type CatalogSite = 'streamingcommunity' | 'guardaserie' | 'altadefinizione' | 'mediaset' | 'raiplay';
 
 export interface CatalogEntry {
-  id: number;
+  id: number | string;
   name: string;
   slug: string;
   type: 'movie' | 'tv';
@@ -17,6 +17,8 @@ export interface CatalogEntry {
   year?: number;
   /** IMDb id della scheda (Alta). */
   imdbId?: string;
+  /** URL della scheda/JSON sul sito (Mediaset, RaiPlay). */
+  pageUrl?: string;
   /** Numero di stagioni dichiarato dal sito (solo serie). */
   seasons?: number;
   score?: number;

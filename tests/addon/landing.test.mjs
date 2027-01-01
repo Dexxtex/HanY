@@ -122,13 +122,37 @@ test('landing page: il config nel path è base64url, non percent-encoded', () =>
   assert.doesNotMatch(toBase64Url(json), /[%+/=]/);
 });
 
-test('landing page: Direct/Proxy è una scelta unica per tutti i provider', () => {
+test('landing page: Direct/Proxy e i provider che richiedono EasyProxy', () => {
   const html = landingTemplate({ name: 'HanY', version: '1.0.0', config: CONFIG_FIELDS });
 
   assert.match(html, /config\.directPlayback = mode === 'direct'/);
-  assert.match(html, /Tutti i provider in diretta/);
+  assert.match(html, /Nessun proxy nel link/);
+  assert.match(html, /EasyProxy per Mediaset Infinity e RaiPlay/);
+  assert.match(html, /id="proxyWarning"/);
   assert.match(html, /data-mode="direct"/);
   assert.match(html, /data-mode="proxy"/);
+});
+
+test('landing page: le card provider mostrano descrizione e badge EasyProxy', () => {
+  const html = landingTemplate({
+    name: 'HanY',
+    version: '1.0.0',
+    config: [
+      { key: 'streamingcommunityEnabled', title: 'Enable StreamingCommunity', type: 'checkbox' },
+      { key: 'mediasetEnabled', title: 'Enable Mediaset Infinity', type: 'checkbox' },
+      { key: 'raiplayEnabled', title: 'Enable RaiPlay', type: 'checkbox' },
+    ],
+  });
+
+  assert.deepEqual(pageData(html).providers, [
+    { key: 'streamingcommunityEnabled', label: 'StreamingCommunity', description: 'Film e serie TV' },
+    { key: 'mediasetEnabled', label: 'Mediaset Infinity', description: 'Film, serie e programmi', requiresProxy: true },
+    { key: 'raiplayEnabled', label: 'RaiPlay', description: 'Film, serie e programmi', requiresProxy: true },
+  ]);
+  assert.match(html, /EasyProxy richiesto/);
+  assert.match(html, /repeat\(auto-fit, minmax\(150px, 1fr\)\)/);
+  assert.match(html, /field\.requiresProxy/);
+  assert.match(html, /scegli Con proxy oppure deseleziona/);
 });
 
 test('landing page: client script is syntactically valid', () => {

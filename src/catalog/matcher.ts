@@ -17,7 +17,7 @@ interface CatalogState {
   generatedAt: string | null;
   loadedAt: number;
   indexes: Map<CatalogSite, Map<string, CatalogEntry[]>>;
-  byId: Map<CatalogSite, Map<number, CatalogEntry>>;
+  byId: Map<CatalogSite, Map<string, CatalogEntry>>;
 }
 
 const emptyState = (): CatalogState => ({ file: null, generatedAt: null, loadedAt: 0, indexes: new Map(), byId: new Map() });
@@ -53,13 +53,13 @@ function buildIndex(entries: CatalogEntry[]): Map<string, CatalogEntry[]> {
 
 function stateFromFile(file: CatalogFile): CatalogState {
   const indexes = new Map<CatalogSite, Map<string, CatalogEntry[]>>();
-  const byId = new Map<CatalogSite, Map<number, CatalogEntry>>();
+  const byId = new Map<CatalogSite, Map<string, CatalogEntry>>();
   for (const [site, entries] of Object.entries(file.sites || {})) {
     if (!Array.isArray(entries)) continue;
     indexes.set(site as CatalogSite, buildIndex(entries));
-    const idMap = new Map<number, CatalogEntry>();
+    const idMap = new Map<string, CatalogEntry>();
     for (const entry of entries) {
-      if (entry && entry.id != null) idMap.set(Number(entry.id), entry);
+      if (entry && entry.id != null) idMap.set(String(entry.id), entry);
     }
     byId.set(site as CatalogSite, idMap);
   }
@@ -96,6 +96,13 @@ function ensureLoaded(): CatalogFile | null {
 export function reloadCatalog(): boolean {
   triedDiskLoad = false;
   return loadCatalogFromDisk();
+}
+
+function compareIds(a: CatalogEntry, b: CatalogEntry): number {
+  const left = Number(a.id);
+  const right = Number(b.id);
+  if (Number.isFinite(left) && Number.isFinite(right)) return left - right;
+  return String(a.id).localeCompare(String(b.id));
 }
 
 function entryYear(entry: CatalogEntry): number | null {
@@ -158,7 +165,7 @@ export function lookupTitle(
     }
     const scoreDiff = Number(b.score || 0) - Number(a.score || 0);
     if (scoreDiff) return scoreDiff;
-    return a.id - b.id;
+    return compareIds(a, b);
   });
   return filtered[0] || null;
 }
@@ -169,7 +176,7 @@ export function lookupById(site: CatalogSite, id: string | number): CatalogEntry
   if (!file) return null;
   const numeric = Number(id);
   if (!Number.isInteger(numeric) || numeric <= 0) return null;
-  return state.byId.get(site)?.get(numeric) || null;
+  return state.byId.get(site)?.get(String(numeric)) || null;
 }
 
 export interface CatalogStatus {

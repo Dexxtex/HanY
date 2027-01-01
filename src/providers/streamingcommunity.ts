@@ -24,6 +24,7 @@ const descriptor: ProviderDescriptor = {
   envEnabled: 'STREAMINGCOMMUNITY_ENABLED',
   configKey: 'streamingcommunityEnabled',
   domainsKey: 'streamingcommunity',
+  description: 'Film e serie TV',
 };
 
 const caches: ProviderCaches = createCaches();

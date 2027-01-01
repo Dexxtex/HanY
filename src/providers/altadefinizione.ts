@@ -26,6 +26,7 @@ const descriptor: ProviderDescriptor = {
   envEnabled: 'ALTADEFINIZIONE_ENABLED',
   configKey: 'altadefinizioneEnabled',
   domainsKey: 'altadefinizione',
+  description: 'Film e serie TV',
 };
 
 const caches: ProviderCaches = createCaches();

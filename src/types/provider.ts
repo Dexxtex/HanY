@@ -13,6 +13,10 @@ export interface ProviderDescriptor {
   configKey: string;
   /** Chiave in `config/domains.json`. */
   domainsKey: string;
+  /** Testo breve mostrato nella landing. */
+  description?: string;
+  /** Richiede EasyProxy per produrre stream. */
+  requiresProxy?: boolean;
 }
 
 /** Config normalizzata che arriva a ogni provider. */

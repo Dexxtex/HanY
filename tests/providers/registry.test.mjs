@@ -25,7 +25,7 @@ afterEach(() => {
   PROVIDERS.splice(0, PROVIDERS.length, ...initialProviders);
 });
 
-test('registro reale: StreamingCommunity, Guardaserie e AltaDefinizione con descriptor, checkbox e chiavi', () => {
+test('registro reale: StreamingCommunity, Guardaserie, AltaDefinizione, Mediaset e RaiPlay con descriptor, checkbox e chiavi', () => {
   assert.deepEqual(providerDescriptors(), [
     {
       id: 'streamingcommunity',
@@ -33,6 +33,7 @@ test('registro reale: StreamingCommunity, Guardaserie e AltaDefinizione con desc
       envEnabled: 'STREAMINGCOMMUNITY_ENABLED',
       configKey: 'streamingcommunityEnabled',
       domainsKey: 'streamingcommunity',
+      description: 'Film e serie TV',
     },
     {
       id: 'guardaserie',
@@ -40,6 +41,7 @@ test('registro reale: StreamingCommunity, Guardaserie e AltaDefinizione con desc
       envEnabled: 'GUARDASERIE_ENABLED',
       configKey: 'guardaserieEnabled',
       domainsKey: 'guardaserie',
+      description: 'Serie TV',
     },
     {
       id: 'altadefinizione',
@@ -47,14 +49,35 @@ test('registro reale: StreamingCommunity, Guardaserie e AltaDefinizione con desc
       envEnabled: 'ALTADEFINIZIONE_ENABLED',
       configKey: 'altadefinizioneEnabled',
       domainsKey: 'altadefinizione',
+      description: 'Film e serie TV',
+    },
+    {
+      id: 'mediaset',
+      label: 'Mediaset Infinity',
+      envEnabled: 'MEDIASET_ENABLED',
+      configKey: 'mediasetEnabled',
+      domainsKey: 'mediaset',
+      description: 'Film, serie e programmi',
+      requiresProxy: true,
+    },
+    {
+      id: 'raiplay',
+      label: 'RaiPlay',
+      envEnabled: 'RAIPLAY_ENABLED',
+      configKey: 'raiplayEnabled',
+      domainsKey: 'raiplay',
+      description: 'Film, serie e programmi',
+      requiresProxy: true,
     },
   ]);
   assert.deepEqual(providerManifestConfig(), [
     { key: 'streamingcommunityEnabled', title: 'Enable StreamingCommunity', type: 'checkbox' },
     { key: 'guardaserieEnabled', title: 'Enable Guardaserie', type: 'checkbox' },
     { key: 'altadefinizioneEnabled', title: 'Enable AltaDefinizione', type: 'checkbox' },
+    { key: 'mediasetEnabled', title: 'Enable Mediaset Infinity', type: 'checkbox' },
+    { key: 'raiplayEnabled', title: 'Enable RaiPlay', type: 'checkbox' },
   ]);
-  assert.deepEqual(providerConfigKeys(), ['streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled']);
+  assert.deepEqual(providerConfigKeys(), ['streamingcommunityEnabled', 'guardaserieEnabled', 'altadefinizioneEnabled', 'mediasetEnabled', 'raiplayEnabled']);
 });
 
 test('i provider registrati guidano descriptor, checkbox e chiavi config', () => {

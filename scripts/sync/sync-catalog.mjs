@@ -1,14 +1,18 @@
 #!/usr/bin/env node
 /**
- * Catalogo offline unico (StreamingCommunity + Guardaserie) scritto in
- * `CATALOG_OUT_DIR/catalogs.json` (default `data`).
+ * Catalogo offline unico (StreamingCommunity + Guardaserie + Alta + Mediaset)
+ * scritto in `CATALOG_OUT_DIR/catalogs.json` (default `data`).
  *
  * StreamingCommunity: `/api/catalog?mode=archive&page=N` (60/pagina); delta da
  * `originRevision` + `sort=created_at`; crawl completo a partizioni
  * `type × year` (e `score` per i bucket oltre il tetto di 1000 risultati).
  * Guardaserie: sitemap `serie-*.xml` (id = TMDB id, `lastmod`), 1 indice + 2 file.
+ * Mediaset: feed ThePlatform serie + film (`byProgramType=movie`), scartando
+ * le voci con diritti SVOD/Infinity.
+ * RaiPlay: pagine categoria (`WashiContext`), solo programmi (film/serie) con
+ * `path_id` JSON.
  *
- * Le due fonti hanno delta indipendenti: se una non è cambiata si riusa il suo
+ * Le fonti hanno delta indipendenti: se una non è cambiata si riusa il suo
  * blocco precedente. Uscita CI: `changed=true|false` in $GITHUB_OUTPUT.
  */
 import fs from 'node:fs';
@@ -30,6 +34,28 @@ export const ALTA_DEFAULT_BASE_URL = 'https://alta.altadefinizionex.boats';
 export const ALTA_PAGE_SIZE = 60;
 export const ALTA_DELTA_MAX_PAGES = 20;
 export const ALTA_MIN_ENTRIES = 1000;
+export const MEDIASET_FEED_BASE_URL = 'https://feed.entertainment.tv.theplatform.eu/f/PR1GhC';
+export const MEDIASET_PAGE_SIZE = 500;
+export const MEDIASET_MIN_ENTRIES = 1000;
+export const RAIPLAY_DEFAULT_BASE_URL = 'https://www.raiplay.it';
+export const RAIPLAY_MIN_ENTRIES = 1500;
+export const RAIPLAY_CATEGORY_PAGES = [
+  '/programmi',
+  '/serieitaliane',
+  '/serieinternazionali',
+  '/film',
+  '/sport',
+  '/crime',
+  '/original',
+  '/documentari',
+  '/bambini',
+  '/teen',
+  '/musica-e-teatro',
+  '/techerai',
+  '/scuola-e-learning',
+  '/sostenibilita',
+  '/raiitaly',
+];
 const FETCH_TIMEOUT_MS = 15000;
 
 const UA =
@@ -104,7 +130,93 @@ export function compactAltaEntry(raw) {
   return entry;
 }
 
-export function buildMergedCatalogFile({ streamingcommunity, guardaserie, altadefinizione, originRevision, generatedAt, previous }) {
+function normalizeMediasetPageUrl(raw) {
+  if (!raw) return null;
+  let value = String(raw).trim();
+  if (value.startsWith('//')) value = `https:${value}`;
+  try {
+    const url = new URL(value);
+    if (!/^(?:www\.)?mediasetinfinity\.mediaset\.it$/i.test(url.hostname)) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+/** Voce Mediaset dai feed ThePlatform (film o serie, senza diritti SVOD/Infinity). */
+export function compactMediasetEntry(raw) {
+  if (!raw) return null;
+  const guid = String(raw.guid || '').trim().toUpperCase();
+  if (!/^(?:F|SE)[A-Z0-9]+$/i.test(guid)) return null;
+  const programType = String(raw.programType || '').toLowerCase();
+  const type = programType === 'movie' ? 'movie' : programType === 'series' ? 'tv' : null;
+  if (!type) return null;
+  const rights = Array.isArray(raw['mediasetprogram$channelsRights']) ? raw['mediasetprogram$channelsRights'] : [];
+  if (rights.some((right) => /SVOD|Infinity/i.test(String(right)))) return null;
+  const rawPage = type === 'movie'
+    ? (raw['mediasetprogram$videoPageUrl'] || raw['mediasetprogram$pageUrl'])
+    : (raw['mediasetprogram$pageUrl'] || raw['mediasetprogram$videoPageUrl']);
+  const pageUrl = normalizeMediasetPageUrl(rawPage);
+  if (!pageUrl || !pageUrl.toUpperCase().includes(guid)) return null;
+  const name = String(raw.title || '').trim();
+  if (!name) return null;
+  const slug = new URL(pageUrl).pathname.split('/').filter(Boolean).pop() || guid;
+  const entry = { id: guid, name, slug, type, pageUrl };
+  const year = Number(raw.year);
+  if (Number.isInteger(year) && year > 1900) entry.year = year;
+  return entry;
+}
+
+export function mergeMediasetEntries(entries) {
+  const map = new Map();
+  for (const entry of entries || []) {
+    if (entry && entry.id != null) map.set(String(entry.id), entry);
+  }
+  return [...map.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+}
+
+/** Voce RaiPlay da card WashiContext/search: solo programmi/film, non raccolte. */
+export function compactRaiplayEntry(raw, baseUrl = RAIPLAY_DEFAULT_BASE_URL) {
+  if (!raw) return null;
+  const pathId = String(raw.path_id || '').trim();
+  if (!/^\/(?:programmi|film)\/.+\.json$/i.test(pathId)) return null;
+  const rawType = String(raw.type || '').trim().toLowerCase();
+  if (rawType && !rawType.includes('programma')) return null;
+  const tipo = String(raw.tipo || '').trim().toLowerCase();
+  if (tipo && tipo !== 'programma') return null;
+  let name = String(raw.title || raw.titolo || raw.name || '').trim();
+  if (!name) return null;
+  let year;
+  const rawYear = Number(raw.year);
+  if (Number.isInteger(rawYear) && rawYear > 1900 && rawYear < 2100) year = rawYear;
+  const yearMatch = name.match(/\s*\(((?:19|20)\d{2})\)\s*$/);
+  if (yearMatch) {
+    year = Number(yearMatch[1]);
+    name = name.slice(0, yearMatch.index).trim();
+  }
+  const typology = String(raw.typology || raw.tipologia || '').trim().toLowerCase();
+  const type = typology === 'film' ? 'movie' : 'tv';
+  const slug = pathId.replace(/^\/+/, '').replace(/\.json$/i, '');
+  const entry = {
+    id: pathId,
+    name,
+    slug,
+    type,
+    pageUrl: `${String(baseUrl).replace(/\/+$/, '')}${pathId}`,
+  };
+  if (year) entry.year = year;
+  return entry;
+}
+
+export function mergeRaiplayEntries(entries) {
+  const map = new Map();
+  for (const entry of entries || []) {
+    if (entry && entry.id != null) map.set(String(entry.id), entry);
+  }
+  return [...map.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+}
+
+export function buildMergedCatalogFile({ streamingcommunity, guardaserie, altadefinizione, mediaset, raiplay, originRevision, generatedAt, previous }) {
   const file = {
     ...(previous && typeof previous === 'object' ? previous : {}),
     version: CATALOG_VERSION,
@@ -116,8 +228,78 @@ export function buildMergedCatalogFile({ streamingcommunity, guardaserie, altade
     },
   };
   if (altadefinizione) file.sites.altadefinizione = altadefinizione;
+  if (mediaset) file.sites.mediaset = mediaset;
+  if (raiplay) file.sites.raiplay = raiplay;
   if (originRevision) file.originRevision = originRevision;
   return file;
+}
+
+async function crawlRaiPlayPages(request, baseUrl, pages, log) {
+  const byId = new Map();
+  for (const page of pages) {
+    const res = await request(`${baseUrl}${page}`, {
+      headers: { accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+    });
+    const html = await res.text();
+    const match = html.match(/window\.WashiContext\s*=\s*(\{[\s\S]*?\});?\s*<\/script>/);
+    if (!match) throw new Error(`RaiPlay ${page}: WashiContext assente`);
+    let context;
+    try {
+      context = JSON.parse(match[1]);
+    } catch {
+      throw new Error(`RaiPlay ${page}: WashiContext non valido`);
+    }
+    const walk = (value) => {
+      if (!value || typeof value !== 'object') return;
+      if (Array.isArray(value)) {
+        for (const item of value) walk(item);
+        return;
+      }
+      if (typeof value.path_id === 'string') {
+        const entry = compactRaiplayEntry(value, baseUrl);
+        if (entry) {
+          const existing = byId.get(entry.id);
+          if (!existing || (existing.type !== 'movie' && entry.type === 'movie')) byId.set(entry.id, entry);
+        }
+      }
+      for (const child of Object.values(value)) walk(child);
+    };
+    walk(context.fasce);
+    log(`catalogo RaiPlay: ${page} → ${byId.size} voci`);
+  }
+  return [...byId.values()].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+}
+
+async function crawlMediasetFeed(request, baseUrl, feedName, params, label) {
+  const items = [];
+  let start = 1;
+  let total = 0;
+  let seen = 0;
+  for (;;) {
+    const url = new URL(`${baseUrl}/${feedName}`);
+    for (const [key, value] of Object.entries(params || {})) {
+      if (value !== undefined && value !== '') url.searchParams.set(key, String(value));
+    }
+    url.searchParams.set('range', `${start}-${start + MEDIASET_PAGE_SIZE - 1}`);
+    if (start === 1) url.searchParams.set('count', 'true');
+    const res = await request(url.href);
+    const body = await res.json();
+    if (start === 1) {
+      total = Number(body?.totalResults) || 0;
+      if (!total) throw new Error(`feed ${label} senza totalResults`);
+    }
+    const entries = Array.isArray(body?.entries) ? body.entries : [];
+    if (!entries.length) break;
+    seen += entries.length;
+    for (const entry of entries) {
+      const compact = compactMediasetEntry(entry);
+      if (compact) items.push(compact);
+    }
+    start += entries.length;
+    if (start > total) break;
+  }
+  if (seen < total) throw new Error(`feed ${label} incompleto: ${seen}/${total}`);
+  return { entries: items, seen, total };
 }
 
 function parseArgs(argv) {
@@ -171,20 +353,35 @@ export async function runSync(options = {}) {
     options.altaBaseUrl || process.env.ALTADEFINIZIONE_BASE_URL || ALTA_DEFAULT_BASE_URL
   ).replace(/\/+$/, '');
   const minAltaEntries = Number(options.minAltaEntries ?? ALTA_MIN_ENTRIES);
+  const mediasetFeedBaseUrl = String(
+    options.mediasetBaseUrl || process.env.MEDIASET_FEED_BASE_URL || MEDIASET_FEED_BASE_URL
+  ).replace(/\/+$/, '');
+  const minMediasetEntries = Number(options.minMediasetEntries ?? MEDIASET_MIN_ENTRIES);
+  const raiplayBaseUrl = String(
+    options.raiplayBaseUrl || process.env.RAIPLAY_BASE_URL || RAIPLAY_DEFAULT_BASE_URL
+  ).replace(/\/+$/, '');
+  const minRaiplayEntries = Number(options.minRaiplayEntries ?? RAIPLAY_MIN_ENTRIES);
+  const raiplayPages = Array.isArray(options.raiplayPages) && options.raiplayPages.length
+    ? options.raiplayPages.map(String)
+    : [...RAIPLAY_CATEGORY_PAGES];
   const log = options.log || ((...args) => console.log(...args));
 
   const previous = await loadPrevious({ previousUrl, previousFile, catalogFile });
   const previousSC = Array.isArray(previous?.sites?.streamingcommunity) ? previous.sites.streamingcommunity : [];
   const previousGS = Array.isArray(previous?.sites?.guardaserie) ? previous.sites.guardaserie : [];
   const previousAlta = Array.isArray(previous?.sites?.altadefinizione) ? previous.sites.altadefinizione : [];
+  const previousMediaset = Array.isArray(previous?.sites?.mediaset) ? previous.sites.mediaset : [];
+  const previousRaiplay = Array.isArray(previous?.sites?.raiplay) ? previous.sites.raiplay : [];
   const previousRevision = previous?.originRevision || '';
   const previousSCJson = JSON.stringify(previousSC);
   const previousGSJson = JSON.stringify(previousGS);
   const previousAltaJson = JSON.stringify(previousAlta);
+  const previousMediasetJson = JSON.stringify(previousMediaset);
+  const previousRaiplayJson = JSON.stringify(previousRaiplay);
 
   let requests = 0;
   const lastByHost = new Map();
-  const request = async (url) => {
+  const request = async (url, options = {}) => {
     const host = new URL(url).host;
     const last = lastByHost.get(host) ?? 0;
     const wait = intervalMs - (Date.now() - last);
@@ -192,8 +389,15 @@ export async function runSync(options = {}) {
     lastByHost.set(host, Date.now());
     requests += 1;
     const res = await fetch(url, {
+      method: options.method || 'GET',
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: { 'user-agent': UA, accept: 'application/json,application/xml,text/xml,*/*;q=0.8', 'accept-language': 'it-IT,it;q=0.9' },
+      headers: {
+        'user-agent': UA,
+        accept: 'application/json,application/xml,text/xml,*/*;q=0.8',
+        'accept-language': 'it-IT,it;q=0.9',
+        ...(options.headers || {}),
+      },
+      body: options.body,
     });
     if (res.status === 403 || res.status === 429) {
       throw new Error(`HTTP ${res.status} su ${url}: stop immediato`);
@@ -417,13 +621,55 @@ export async function runSync(options = {}) {
   const altaChanged = JSON.stringify(altaEntries) !== previousAltaJson;
   log(`altadefinizione: ${altaChanged ? 'aggiornato' : 'invariato'}, ${altaEntries.length} voci (${altaMode})`);
 
+  // ---------------------------------------------------------------------------
+  // Mediaset Infinity (feed ThePlatform serie + film, solo voci free)
+  // ---------------------------------------------------------------------------
+  const mediasetSeriesFeed = await crawlMediasetFeed(
+    request,
+    mediasetFeedBaseUrl,
+    'mediaset-prod-all-series-v2',
+    {},
+    'mediaset serie'
+  );
+  const mediasetMoviesFeed = await crawlMediasetFeed(
+    request,
+    mediasetFeedBaseUrl,
+    'mediaset-prod-all-programs-v2',
+    { byProgramType: 'movie' },
+    'mediaset film'
+  );
+  const mediasetEntries = mergeMediasetEntries([
+    ...mediasetSeriesFeed.entries,
+    ...mediasetMoviesFeed.entries,
+  ]);
+  if (mediasetEntries.length < minMediasetEntries) {
+    throw new Error(`catalogo mediaset incompleto: ${mediasetEntries.length} voci (minimo ${minMediasetEntries})`);
+  }
+  const mediasetChanged = JSON.stringify(mediasetEntries) !== previousMediasetJson;
+  log(
+    `mediaset: ${mediasetChanged ? 'aggiornato' : 'invariato'}, ${mediasetEntries.length} voci ` +
+    `(${mediasetSeriesFeed.seen}/${mediasetSeriesFeed.total} serie, ${mediasetMoviesFeed.seen}/${mediasetMoviesFeed.total} film letti)`
+  );
+
+  // ---------------------------------------------------------------------------
+  // RaiPlay (pagine categoria WashiContext, solo programmi/film)
+  // ---------------------------------------------------------------------------
+  const raiplayEntries = await crawlRaiPlayPages(request, raiplayBaseUrl, raiplayPages, log);
+  if (raiplayEntries.length < minRaiplayEntries) {
+    throw new Error(`catalogo raiplay incompleto: ${raiplayEntries.length} voci (minimo ${minRaiplayEntries})`);
+  }
+  const raiplayChanged = JSON.stringify(raiplayEntries) !== previousRaiplayJson;
+  log(`raiplay: ${raiplayChanged ? 'aggiornato' : 'invariato'}, ${raiplayEntries.length} voci`);
+
   const scChanged = JSON.stringify(scEntries) !== previousSCJson;
-  const changed = scChanged || gsChanged || altaChanged || !previous;
+  const changed = scChanged || gsChanged || altaChanged || mediasetChanged || raiplayChanged || !previous;
   if (changed && !dryRun) {
     const file = buildMergedCatalogFile({
       streamingcommunity: scEntries,
       guardaserie: gsEntries,
       altadefinizione: altaEntries,
+      mediaset: mediasetEntries,
+      raiplay: raiplayEntries,
       originRevision: revision,
       previous,
     });
@@ -431,19 +677,21 @@ export async function runSync(options = {}) {
     const tmp = `${catalogFile}.tmp`;
     fs.writeFileSync(tmp, `${JSON.stringify(file)}\n`);
     fs.renameSync(tmp, catalogFile);
-    log(`scritto ${catalogFile}: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}, altadefinizione ${altaEntries.length}`);
+    log(`scritto ${catalogFile}: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}, altadefinizione ${altaEntries.length}, mediaset ${mediasetEntries.length}, raiplay ${raiplayEntries.length}`);
   } else if (!changed) {
     log('nessuna modifica: file non riscritto');
   } else {
-    log(`dry-run: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}, altadefinizione ${altaEntries.length}`);
+    log(`dry-run: streamingcommunity ${scEntries.length}, guardaserie ${gsEntries.length}, altadefinizione ${altaEntries.length}, mediaset ${mediasetEntries.length}, raiplay ${raiplayEntries.length}`);
   }
   return {
     changed,
     mode: scMode,
-    entries: scEntries.length + gsEntries.length + altaEntries.length,
+    entries: scEntries.length + gsEntries.length + altaEntries.length + mediasetEntries.length + raiplayEntries.length,
     scEntries: scEntries.length,
     gsEntries: gsEntries.length,
     altaEntries: altaEntries.length,
+    mediasetEntries: mediasetEntries.length,
+    raiplayEntries: raiplayEntries.length,
     requests,
     revision,
   };
