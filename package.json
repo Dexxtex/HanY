@@ -1,6 +1,6 @@
 {
   "name": "hany",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "HanY - addon Stremio/Nuvio per film e serie TV",
   "license": "MIT",
   "main": "dist/addon.js",
