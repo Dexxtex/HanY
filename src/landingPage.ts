@@ -19,6 +19,16 @@ const ICON_VERSION = (() => {
 })();
 export const HANY_ICON_URL = `/public/icon.png${ICON_VERSION ? `?v=${ICON_VERSION}` : ''}`;
 
+const BACKGROUND_VERSION = (() => {
+    try {
+        const background = statSync(fileURLToPath(new URL('../public/mars-bg.jpg', import.meta.url)));
+        return Math.trunc(background.mtimeMs).toString(36);
+    } catch {
+        return '';
+    }
+})();
+export const HANY_BACKGROUND_URL = `/public/mars-bg.jpg${BACKGROUND_VERSION ? `?v=${BACKGROUND_VERSION}` : ''}`;
+
 // Data di compilazione di questo file: dice subito se l'istanza sta servendo
 // una build vecchia (il footer mostra il valore).
 const BUILD_STAMP = (() => {
@@ -36,20 +46,31 @@ const BUILD_STAMP = (() => {
 const STYLESHEET = String.raw`
 :root {
     color-scheme: dark;
-    --text: #eef3ff;
-    --muted: #a5b2c9;
-    --cyan: #71dbf5;
-    --coral: #f47888;
-    --line: #a5bee329;
+    --text: #fff2e7;
+    --muted: #d9a68f;
+    --ember: #ff7a45;
+    --flame: #ff5a2e;
+    --sand: #ffcf9e;
+    --line: #ff9d5c33;
 }
 
 * {
     box-sizing: border-box;
 }
 
+::selection {
+    background: #ff7a4566;
+    color: #fff8f0;
+}
+
 body {
     margin: 0;
-    background: #070c19;
+    background-color: #120505;
+    background-image: url('${HANY_BACKGROUND_URL}');
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    background-attachment: fixed;
     color: var(--text);
     font-family: Arial, Helvetica, sans-serif;
     line-height: 1.45;
@@ -62,7 +83,11 @@ body::before {
     inset: 0;
     z-index: -2;
     pointer-events: none;
-    background: radial-gradient(ellipse at 85% 5%, #39458770, transparent 48%), radial-gradient(ellipse at 0% 50%, #6d264753, transparent 44%), radial-gradient(ellipse at 90% 90%, #174e6545, transparent 42%);
+    background:
+        linear-gradient(180deg, #100404b8 0%, #15060666 38%, #0c0303cc 100%),
+        radial-gradient(ellipse at 84% 6%, #ff5a2e4d, transparent 46%),
+        radial-gradient(ellipse at 3% 50%, #b32e1f3d, transparent 45%),
+        radial-gradient(ellipse at 92% 92%, #ff8a3c33, transparent 42%);
 }
 
 body::after {
@@ -71,8 +96,11 @@ body::after {
     inset: 0;
     z-index: -1;
     pointer-events: none;
-    opacity: 0.7;
-    background-image: radial-gradient(circle at 18px 29px, #ffffffb0 0.7px, transparent 1.1px), radial-gradient(circle at 87px 61px, #b6d7ff99 0.5px, transparent 1px), radial-gradient(circle at 47px 109px, #ffffff80 0.6px, transparent 1px);
+    opacity: 0.38;
+    background-image:
+        radial-gradient(circle at 18px 29px, #ffe6d4b0 0.7px, transparent 1.1px),
+        radial-gradient(circle at 87px 61px, #ffb18499 0.5px, transparent 1px),
+        radial-gradient(circle at 47px 109px, #ffd3b580 0.6px, transparent 1px);
     background-size: 173px 191px, 257px 229px, 311px 277px;
 }
 
@@ -90,14 +118,15 @@ button:disabled {
 }
 
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible {
-    outline: 3px solid var(--cyan);
+    outline: 3px solid var(--ember);
     outline-offset: 4px;
 }
 
 .badge {
     font: 10px monospace;
-    background: #ffffff0b;
-    border: 1px solid #ffffff35;
+    background: #ff7a4514;
+    border: 1px solid #ff9d5c4a;
+    color: #ffd0b0;
     padding: 9px 13px;
 }
 
@@ -111,7 +140,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     position: relative;
     display: grid;
     grid-template-columns: 1.15fr 1fr;
-    border-bottom: 1px solid #ffffff45;
+    border-bottom: 1px solid #ff9d5c47;
     min-height: 415px;
     align-items: center;
     gap: 25px;
@@ -127,17 +156,20 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     font-weight: 900;
     line-height: 0.95;
     margin: 26px 0;
+    color: #fff4e9;
+    text-shadow: 0 4px 34px #4a0d08aa;
 }
 
 .hero h1 em {
     font-style: normal;
-    color: #fb929b;
+    color: var(--ember);
+    text-shadow: 0 0 30px #ff5a2e66;
 }
 
 .hero p {
     font-size: 14px;
-    color: #b7bfce;
-    max-width: 390px;
+    color: #e2b49e;
+    max-width: 410px;
 }
 
 .hero-art {
@@ -151,17 +183,18 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     content: '';
     width: 290px;
     height: 290px;
-    border: 1px solid #a8c3e246;
+    border: 1px solid #ff8c5a55;
     border-radius: 50%;
     position: absolute;
     transform: rotate(-24deg) scaleX(1.3);
+    box-shadow: 0 0 60px #ff5a2622, inset 0 0 40px #ff5a260d;
 }
 
 .hero-art::after {
     content: '';
     width: 300px;
     height: 300px;
-    border: 1px solid #f4788845;
+    border: 1px solid #ffcf9950;
     border-radius: 50%;
     position: absolute;
     transform: rotate(25deg) scaleX(1.3);
@@ -172,7 +205,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     width: 100%;
     max-width: 540px;
     position: relative;
-    filter: drop-shadow(0 15px 30px #020414) drop-shadow(0 0 24px #00bce733);
+    filter: drop-shadow(0 15px 30px #1a0303) drop-shadow(0 0 26px #ff4a1f55);
     z-index: 1;
 }
 
@@ -180,7 +213,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     display: flex;
     justify-content: space-between;
     padding: 16px 0;
-    border-bottom: 1px solid #ffffff35;
+    border-bottom: 1px solid #ff9d5c3d;
     gap: 15px;
     font: 10px monospace;
     letter-spacing: 0.5px;
@@ -188,7 +221,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .strip .fade {
-    color: #98a4b9;
+    color: #d9a288;
 }
 
 .studio {
@@ -208,6 +241,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     font-size: 24px;
     letter-spacing: -1px;
     margin: 0 0 22px;
+    color: #ffe4d1;
 }
 
 .tab {
@@ -215,16 +249,17 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     width: 100%;
     text-align: left;
     background: none;
-    color: #aeb6c8;
+    color: #d3a48f;
     border: 0;
-    border-top: 1px solid #ffffff25;
+    border-top: 1px solid #ff9d5c26;
     padding: 18px 0;
     font-size: 13px;
 }
 
 .tab.active {
-    color: var(--cyan);
+    color: var(--ember);
     font-weight: 700;
+    text-shadow: 0 0 18px #ff5a2e55;
 }
 
 .tab span {
@@ -234,16 +269,16 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 
 .rail-note {
     font: 10px/1.8 monospace;
-    color: #9ba5b9;
+    color: #c8947e;
     margin-top: 25px;
 }
 
 .editorial {
-    background: linear-gradient(145deg, #17233bee, #0d1426ef 65%, #22192eee);
+    background: linear-gradient(145deg, #2b110dee, #180808ef 65%, #31120aee);
     color: var(--text);
     padding: 32px;
-    border: 1px solid #87b7e73d;
-    box-shadow: 12px 12px 0 #00000025, 0 18px 70px #02061135;
+    border: 1px solid #ff8b5547;
+    box-shadow: 12px 12px 0 #00000038, 0 18px 70px #5c130b66;
     position: relative;
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
@@ -256,7 +291,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     position: absolute;
     top: 0;
     left: 32px;
-    background: linear-gradient(90deg, var(--cyan), #e59fdb);
+    background: linear-gradient(90deg, #ff6a33, #ffc16b);
 }
 
 .pane {
@@ -278,6 +313,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     font-size: 34px;
     letter-spacing: -1.3px;
     margin: 0;
+    color: #fff1e4;
 }
 
 .pane-head p {
@@ -289,7 +325,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .meta {
     font: 9px monospace;
     text-transform: uppercase;
-    color: var(--muted);
+    color: #d0a08b;
     padding-top: 7px;
     white-space: nowrap;
 }
@@ -304,14 +340,19 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     position: relative;
     border: 1px solid var(--line);
     padding: 21px 15px;
-    background: #0c1427ab;
+    background: #1b0907a6;
     min-height: 203px;
     transition: border-color 0.2s, background 0.2s;
 }
 
+.source:hover {
+    border-color: #ff9d5c59;
+}
+
 .source.selected {
-    background: linear-gradient(150deg, #23436380, #15213bd9);
-    border-color: #83c7ef7a;
+    background: linear-gradient(150deg, #5a1e1466, #2b0f0bd9);
+    border-color: #ff8b54a6;
+    box-shadow: inset 0 0 26px #ff5a2e1c;
 }
 
 .source input {
@@ -320,7 +361,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     top: 14px;
     width: 18px;
     height: 18px;
-    accent-color: #47aeca;
+    accent-color: #ff6b35;
 }
 
 .source .initial {
@@ -332,23 +373,23 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .source:nth-child(1) .initial {
-    color: #ffa4b7;
+    color: #ff9a76;
 }
 
 .source:nth-child(2) .initial {
-    color: #97b2ff;
+    color: #ffbe7a;
 }
 
 .source:nth-child(3) .initial {
-    color: #87dccd;
+    color: #f07a5a;
 }
 
 .source:nth-child(4) .initial {
-    color: #f6c177;
+    color: #ffd08a;
 }
 
 .source:nth-child(5) .initial {
-    color: #c8a7ff;
+    color: #d98a6c;
 }
 
 .source strong {
@@ -367,8 +408,8 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     display: inline-block;
     margin-top: 10px;
     padding: 4px 6px;
-    border: 1px solid #f4788870;
-    color: #ffc2cc;
+    border: 1px solid #ff8b557a;
+    color: #ffd0b8;
     font: 8px monospace;
     letter-spacing: 0.3px;
     text-transform: uppercase;
@@ -381,7 +422,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .hint.error {
-    color: #ffabba;
+    color: #ff9b86;
 }
 
 .actions {
@@ -395,9 +436,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .btn {
-    border: 1px solid #9ebae454;
-    background: #101b30;
-    color: var(--text);
+    border: 1px solid #ff9d5c59;
+    background: #1e0b09;
+    color: #ffe9db;
     padding: 13px 19px;
     font-size: 12px;
     font-weight: 700;
@@ -409,14 +450,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .btn.blue {
-    background: linear-gradient(110deg, #3855c7, #4765cb);
+    background: linear-gradient(110deg, #d4451f, #b52d1a);
     color: #fff;
-    border-color: #8eaefa70;
+    border-color: #ff9b6a80;
+    box-shadow: 0 6px 24px #8a1f1244;
 }
 
 .btn.coral {
-    background: linear-gradient(110deg, #965078, #784894);
-    border-color: #e2a7d174;
+    background: linear-gradient(110deg, #e86a2e, #c43d20);
+    border-color: #ffb27b80;
     color: white;
 }
 
@@ -431,7 +473,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .mode {
-    background: #0c1427ab;
+    background: #1b0907a6;
     border: 1px solid var(--line);
     padding: 22px;
     text-align: left;
@@ -439,13 +481,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 }
 
 .mode.active {
-    background: linear-gradient(145deg, #23436390, #16243dd9);
-    border-color: #83c7ef7a;
+    background: linear-gradient(145deg, #5a1f146e, #2a0e0ad9);
+    border-color: #ff8b54a6;
+    box-shadow: inset 0 0 26px #ff5a2e1c;
 }
 
 .mode .letter {
     font: 10px monospace;
-    color: var(--cyan);
+    color: #ff8a52;
 }
 
 .mode h3 {
@@ -464,7 +507,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     display: block;
     font: 10px monospace;
     margin: 17px 0;
-    color: #c4d0e5;
+    color: #ecc3ae;
 }
 
 .field input, .field select {
@@ -472,15 +515,15 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
     width: 100%;
     margin-top: 8px;
     padding: 13px;
-    border: 1px solid #7898c33d;
-    background: #091225;
+    border: 1px solid #ff9d5c40;
+    background: #150606;
     color: var(--text);
     font: 13px Arial;
     border-radius: 0;
 }
 
 input::placeholder {
-    color: #8e9ab0;
+    color: #b98772;
 }
 
 .fields {
@@ -507,7 +550,7 @@ input::placeholder {
     top: 8px;
     border: 0;
     background: none;
-    color: var(--cyan);
+    color: #ff9b6a;
     font: 10px monospace;
     padding: 7px;
 }
@@ -521,7 +564,7 @@ details {
 
 summary {
     cursor: pointer;
-    color: #c8d7ee;
+    color: #f0c8b4;
 }
 
 details label {
@@ -530,20 +573,20 @@ details label {
 }
 
 details input[type=checkbox] {
-    accent-color: #47aeca;
+    accent-color: #ff6b35;
 }
 
 .pass {
-    border: 1px solid #87b7e74d;
+    border: 1px solid #ff8b5552;
     padding: 23px;
-    background: linear-gradient(145deg, #16233bf0, #0a1427ee);
+    background: linear-gradient(145deg, #25100df0, #140606ee);
 }
 
 .pass-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    border-bottom: 1px solid #9ebae44d;
+    border-bottom: 1px solid #ff9d5c4a;
     padding-bottom: 17px;
 }
 
@@ -554,7 +597,7 @@ details input[type=checkbox] {
 
 .pass-header span {
     font: 9px monospace;
-    color: var(--cyan);
+    color: #ff8a52;
 }
 
 .pass-row {
@@ -579,7 +622,7 @@ details input[type=checkbox] {
     font: 10px monospace;
     display: block;
     margin-top: 19px;
-    color: #c4d0e5;
+    color: #e8bea9;
 }
 
 .url-label textarea {
@@ -588,10 +631,10 @@ details input[type=checkbox] {
     resize: none;
     width: 100%;
     height: 106px;
-    background: #081123;
-    border: 1px solid #87b7e73d;
+    background: #120505;
+    border: 1px solid #ff9d5c40;
     padding: 12px;
-    color: #aee4f6;
+    color: #ffc19d;
     font: 10px/1.7 monospace;
 }
 
@@ -606,12 +649,12 @@ details input[type=checkbox] {
     font: 11px/1.6 monospace;
     min-height: 20px;
     margin: 18px 0 0;
-    color: #8be7d7;
+    color: #ffb37a;
     overflow-wrap: anywhere;
 }
 
 .feedback.error {
-    color: #ffabba;
+    color: #ff9b86;
 }
 
 footer {
@@ -619,10 +662,10 @@ footer {
     flex-direction: column;
     align-items: flex-end;
     gap: 8px;
-    border-top: 1px solid #ffffff35;
+    border-top: 1px solid #ff9d5c42;
     padding: 22px 0 30px;
     font: 10px monospace;
-    color: #9aa5b8;
+    color: #c6907c;
     text-transform: uppercase;
 }
 
@@ -718,7 +761,7 @@ footer {
     }
     .editorial {
         padding: 20px;
-        box-shadow: 6px 6px 0 #0000002b;
+        box-shadow: 6px 6px 0 #0000003d;
     }
     .sources {
         gap: 7px;
@@ -1263,11 +1306,11 @@ ${STYLESHEET}
         <div class="wrap">
             <section class="hero">
                 <div class="hero-copy">
-                    <h1>YOUR NEXT<br><em>UNIVERSE.</em></h1>
+                    <h1>YOUR NEXT<br><em>FRONTIER.</em></h1>
                     <p>
                         Scegli i tuoi provider, collega le chiavi ufficiali TMDB e TVDB
                         e porta HanY su Stremio. Film e serie TV, stagioni ed episodi:
-                        il prossimo titolo comincia qui.
+                        il viaggio comincia qui.
                     </p>
                 </div>
                 <div class="hero-art">
@@ -1276,7 +1319,7 @@ ${STYLESHEET}
             </section>
 
             <div class="strip">
-                <span>Film e serie TV</span>
+                <span>Marte · Film e serie TV</span>
                 <span class="fade">TMDB · TVDB</span>
                 <span>Solo film e serie</span>
             </div>

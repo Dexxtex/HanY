@@ -155,6 +155,14 @@ test('landing page: le card provider mostrano descrizione e badge EasyProxy', ()
   assert.match(html, /scegli Con proxy oppure deseleziona/);
 });
 
+test('landing page: sfondo marziano e palette rossa', () => {
+  const html = landingTemplate(MANIFEST);
+
+  assert.match(html, /--ember: #ff7a45/);
+  assert.match(html, /background-image: url\('\/public\/mars-bg\.jpg\?v=[a-z0-9]+'\)/);
+  assert.match(html, /YOUR NEXT<br><em>FRONTIER\.<\/em>/);
+});
+
 test('landing page: client script is syntactically valid', () => {
   const html = landingTemplate(MANIFEST);
   const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
